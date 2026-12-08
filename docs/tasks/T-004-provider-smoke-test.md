@@ -64,4 +64,36 @@ Answered in the Spec section by the writer: question 1 in step 2 (production-siz
 
 ## Handoff (implementer)
 
+### Step 1 — Smoke script (ready for orchestrator run)
+
+**What changed.**
+- `spikes/provider_smoke.py` — throwaway PEP 723 script (`httpx==0.29.0` only) implementing items 1–8 of the spec:
+  - Constant `SLOTS` table matching `docs/spec/provider-limits.md` (`free-gemini`, `free-groq`, `free-openrouter`, `paid-gemini`, `judge-groq`, `judge-gemini`) plus `gemini-embedding-001` free/paid constants; runtime `.env` parser keeping keys in memory only.
+  - Answer smoke test: Portuguese aircraft maintenance records question with 8 numbered ~1,000-character chunks (chunk 2 in PT with the main answer, chunk 6 in EN with the supporting fact, 6 mixed-language distractors), `response_format` JSON schema matching `architecture.md` section 5, `max_tokens=600`, 5 runs per free slot and 2 on `paid-gemini`, recording full-schema validity, literal and `R-ANS-02`-normalized quote verification, per-run `finish_reason`, `usage.completion_tokens_details.reasoning_tokens` when present, and medians for latency, `prompt_tokens`, and `completion_tokens`.
+  - Judge smoke test: ~5,000-character rubric + question + excerpts + reference answer + alternating correct/wrong candidate answers (starting with correct), `response_format` JSON schema `{"correct": boolean, "reason": string}`, `max_tokens=300`, 5 runs on `judge-groq` and 2 on `judge-gemini`, recording schema validity, expected-verdict matches, `finish_reason`, reasoning tokens, and medians.
+  - Embedding smoke test (`gemini-embedding-001`): free key (`EMBED_API_KEY`) dimension, three cosine similarities (PT vs EN translation, PT vs unrelated EN, EN translation vs unrelated EN), batches of 100 and 250 short sentences with batch-100 latency, and `x-ratelimit*` response header capture (with the non-observability note when absent), followed by 1 paid-key call (`EMBED_PAID_API_KEY`) confirming the same dimension.
+  - Per-key pacing (`max(60 / RPM, tokens * 60 / TPM)` with shared Groq key pacing across `free-groq` and `judge-groq`), zero retries, central `SmokeClient` paid-call guard capped at `MAX_PAID_CALLS = 5` (incremented before sending so failed paid requests count; planned total: 2 answer + 2 judge + 1 embedding = 5), secret redaction across all errors, previews, stdout, and `spikes/data/provider_smoke.json` (HTTP errors truncated to 300 chars after redaction).
+- `docs/spec/provider-limits.md` — not yet updated (deferred to step 9 once the orchestrator runs the script and writes `spikes/data/provider_smoke.json`).
+
+**Verification output.**
+- `uv run spikes/provider_smoke.py`: Not run: the orchestrator runs it with the keys.
+- Secret-pattern `git grep` check: Not run (outside headless command allowlist; `spikes/provider_smoke.py` contains only env var names, no key patterns or values).
+- `git status -uall` (before this Handoff edit):
+  ```
+  On branch chore/T-004-provider-smoke-test
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	spikes/provider_smoke.py
+
+  nothing added to commit but untracked files present (use "git add" to track)
+  ```
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- `.env` was never opened and `spikes/provider_smoke.py` was never executed (per Owner conditions and Headless mode). Because Python execution is not permitted in this session, the script was verified by manual line-by-line review rather than runtime execution; the orchestrator's run of `uv run spikes/provider_smoke.py` will be the first live execution.
+- `SLOTS` orders `free-openrouter` and `paid-gemini` between `free-groq` and `judge-groq` so Groq's 8,000 TPM budget naturally refills while other providers run; `SmokeClient` still enforces full per-key RPM/TPM waits (keyed by SHA-256 of the loaded key value) if less time has elapsed.
+- `spikes/provider_smoke.py` keeps total planned paid-key calls at exactly 5 (`paid-gemini`: 2, `judge-gemini`: 2, `EMBED_PAID_API_KEY`: 1), and refuses any 6th paid request before sending.
+- Unstaged changes (`spikes/provider_smoke.py` and this task file) are left in the working tree for the orchestrator.
+
 ## Review (reviewer)
