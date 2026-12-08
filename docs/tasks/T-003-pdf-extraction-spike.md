@@ -1,6 +1,6 @@
 # T-003 — PDF extraction spike on FAA candidates
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -94,3 +94,53 @@ No questions.
 - Unstaged changes are left in the working tree for the orchestrator to commit (`git commit` is outside the headless allowlist).
 
 ## Review (reviewer)
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ING-01` | pass | The spike measures extractable text per page for all three documents (`spikes/pdf_extraction.py:24`, `:143-147`). The reviewer's run reproduces the <50-character page lists exactly (FAA-H-8083-30: 12 pages, AC 43.13-1B: 3, AC 43-9D: 0). The report explains each one as a blank verso, a header-only page or an image page (`docs/spikes/pdf-extraction.md:21-25`), and says `no_text` must be judged per document, not per page (`:509`). Text is extracted page by page (`spikes/pdf_extraction.py:99`). |
+| `R-ING-02` | pass | All page numbers are 1-based positions in the file (`spikes/pdf_extraction.py:58`, `:117`, `:119`; report `docs/spikes/pdf-extraction.md:9`). The report records file page and printed label for every sample (`docs/spikes/pdf-extraction.md:36-46`), so the samples can be reproduced and the D-005 counting is confirmed on real documents. |
+
+**Commands run by the reviewer.**
+
+`git diff main...HEAD --name-only` — `.gitignore`, `docs/PLAN.md`, `docs/spikes/pdf-extraction.md`, `docs/tasks/T-003-pdf-extraction-spike.md`, `spikes/pdf_extraction.py`. Nothing under `apps/`, no change to `docs/spec/*` or `docs/decisions.md`, no lockfile or product dependency, no secrets (grep for key/secret/token/password: no hits).
+
+`time uv run spikes/pdf_extraction.py` from the repo root (exit 0, 47.6 s; `uv` installed 9 packages from the inline metadata; 15 `fontTools` CFF Type1 warnings on AC 43.13-1B, as reported in the Handoff):
+```
+Document                         | Pages | pypdf (s) | Median ch |  Max ch | <50 ch
+-----------------------------------------------------------------------------------
+faa-h-8083-30-amt-general.pdf    |   698 |     35.20 |    3357.0 |    9155 |     12
+ac-43.13-1b-chg1.pdf             |   646 |      8.72 |    2508.5 |    7037 |      3
+ac-43-9d.pdf                     |    24 |      0.66 |    2893.0 |    3453 |      0
+
+Pages with fewer than 50 characters (1-based file positions):
+  faa-h-8083-30-amt-general.pdf: [4, 6, 8, 54, 89, 102, 132, 220, 336, 366, 632, 642]
+  ac-43.13-1b-chg1.pdf: [504, 580, 591]
+  ac-43-9d.pdf: []
+...
+  ac-43-9d.pdf [two_columns]: none (document has no two columns page)
+  ac-43-9d.pdf [plain_prose] p.3: pypdf=3453 chars, pdfplumber=3409 chars (77 ms) -> ...
+```
+Page counts, medians, maxima, low-page lists and every sample character count match the report and the Handoff exactly. Timings differ by run noise only (pypdf 35.20 s against 34.11 s on FAA-H-8083-30).
+
+`git status --short --untracked-files=all` — empty. `git ls-files | grep -i "\.pdf$"` — no output (exit 1). No PDF is committed; `spikes/data/` is ignored (`.gitignore:46`).
+
+Sample pairs checked in `spikes/data/samples/`:
+- `ac-43.13-1b-chg1-p577-table-*`: pypdf prints Table 11-19 column by column (lines 31-50) and splits the footnote mid-word, `setti` / `for special applications.` / `ngs are ...` (lines 151-153). pdfplumber keeps the rows (`0.035 0.080 22 1.75 0.020 0.093`) and runs the multi-line headers together. Matches the report (section 3.4).
+- `faa-h-8083-30-amt-general-p406-two_columns-*`: pypdf keeps the left column whole (lines 43-90), then the right. pdfplumber joins left and right on every line from line 1. Matches the report (section 3.2).
+- `faa-h-8083-30-amt-general-p58-table-*` and `ac-43.13-1b-chg1-p350-two_columns-*`: both libraries produce `e˜ective` and `Air Tra°c`; pdfplumber merges the prose under the table (`...those regulations Title 14 CFR Part 3—General Requirements`, line 34) and both columns of p.350. Matches sections 3.1 and 3.5.
+
+Check of the timeout claim. The 40-page pdfplumber figure (22.29 s) does not come from the script, and the report does not say which 40 pages it used. The reviewer timed 40 pages of FAA-H-8083-30 with both libraries (`uv run --no-project --with pypdf==7.3.1 --with pdfplumber==0.11.11`, scratch script outside the repository):
+```
+pages 1-40: pdfplumber 11.72s  pypdf 3.43s
+pages 381-420: pdfplumber 46.54s  pypdf 4.83s
+```
+
+**Findings.**
+- `minor` — The claim that pdfplumber goes over `SBX_PARSE_TIMEOUT_SECONDS` on 40 pages rests on a one-off timing that is not in the script, and the report does not say which pages it used (`docs/spikes/pdf-extraction.md:30`, `:503`). The reviewer's own run supports the conclusion: 46.5 s on pages 381-420 of the body, but only 11.7 s on pages 1-40 of front matter. So the result depends on which pages are read, and the report should give the page range. The recommendation does not depend on this point: column merging alone (checked above) is enough to keep `pypdf`.
+- `minor` — The report says pypdf reads 40 pages in "~1–3 s" (`docs/spikes/pdf-extraction.md:30`, `:503`). That figure is worked out from the average per page, not measured. The reviewer measured 3.4-4.8 s, which includes opening the 68 MB file. This is still well under 20 s.
+- `minor` — The report does not say what pypdf's whole-file time means for the limit. FAA-H-8083-30 takes 34-35 s with pypdf, which is over `SBX_PARSE_TIMEOUT_SECONDS = 20`. This causes no problem in the sandbox: `SBX_MAX_PAGES_PER_FILE = 40` and `SBX_MAX_FILE_MB = 10` keep that file out, and the 40-page time is under 5 s. It does mean the timeout must apply only to sandbox uploads (R-SBX-06) and not to `seed` (R-ING-06), or the showcase handbook will fail to ingest. T-020 should be told this.
+- `minor` — Several numbers in the report come from exploration outside the script and cannot be reproduced from it: "over 1,300 of the 1,368 pages" are two-column (`:501`), 64 pages with garbled glyphs, 642/698 pages with leading blank lines, and the 4–10× runtime of `use_text_flow=True` (`:489-492`). These are acceptable for a spike, but they are not evidence anyone can check.
+
+**Verdict.** approved
+
+**Writer follow-up.** Finding 3 (parse timeout versus `seed`) is recorded for T-020 in `docs/PLAN.md` under M2. Findings 1, 2 and 4 are accepted as limits of a spike.
