@@ -38,6 +38,8 @@
 
 ## Spec check (implementer, before any code)
 
+No questions.
+
 ## Handoff (implementer)
 
 ## Review (reviewer)
