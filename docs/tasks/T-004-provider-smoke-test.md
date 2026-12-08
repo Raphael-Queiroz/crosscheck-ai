@@ -1,6 +1,6 @@
 # T-004 — Provider smoke test: structured output and embeddings
 
-- **Status:** changes-requested
+- **Status:** in-progress
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -163,5 +163,28 @@ Embeddings: dimension 3,072 (free and paid keys); batch of 100 refused with HTTP
 - In `run_embeddings`, when `smoke.paid_calls_sent >= smoke.max_paid_calls` (such as `--max-paid 0`), stdout logs `[embeddings-paid] skipped (paid-call cap 0 reached)` while `call_embeddings` still routes through `SmokeClient`, which refuses the request before sending so `paid_calls_sent` remains `0 / 0` and the JSON schema stays consistent.
 - In `run_judge_batch`, `content_preview` is now also captured (redacted, truncated to 300 chars) when a valid judge response's verdict disagrees with `expected_correct`, making any false verdict inspectable in the JSON output.
 - Unstaged changes (`spikes/provider_smoke.py` and this task file) are left in the working tree for the orchestrator.
+
+### Orchestrator run 2 (2026-12-08, after rework round 1)
+
+Two invocations: `uv run spikes/provider_smoke.py --slots free-gemini,free-groq,free-openrouter,judge-groq --max-paid 0` (results `spikes/data/provider_smoke-20261208T231405Z.json`, 0 paid calls) and `uv run spikes/provider_smoke.py --slots judge-gemini --skip-embeddings --max-paid 2` (results `spikes/data/provider_smoke-20261208T232348Z.json`, 2 of 2 paid calls, approved by the owner). Paid calls in T-004: 5 in run 1 plus 2 here, 7 in total. No key value in either printed output, in the two results files, in the script or in this file (checked by searching for each key value).
+
+Summary of the printed tables (reasoning set to low on every slot):
+
+| Slot | Question or mode | Valid | Answerable | Quotes literal / normalized | Finish | Median tokens in / out (reasoning) |
+|---|---|---|---|---|---|---|
+| `free-gemini` | A | 5/5 | 5/5 | 5/5 / 5/5 | stop:5 | 1,767 / 290 |
+| `free-gemini` | B | 5/5 | 5/5 | 5/5 / 5/5 | stop:5 | 1,753 / 179 |
+| `free-groq` | A | 5/5 | 5/5 | 3/5 / 4/5 | stop:5 | 1,941 / 361 (65) |
+| `free-groq` | B | 5/5 | 5/5 | 2/5 / 2/5 | stop:5 | 1,927 / 202 (40) |
+| `free-openrouter` | A at 600 | 0/5 | 0/5 | 0/5 / 0/5 | length:5 | 1,853 / 600 (600) |
+| `free-openrouter` | A at 1,500 | 1/3 | 1/3 | 1/3 / 1/3 | length:2, stop:1 | 1,853 / 1,500 (1,500) |
+| `free-openrouter` | B at 600 | 1/5 | 1/5 | 1/5 / 1/5 | length:4, stop:1 | 1,837 / 600 (600) |
+| `free-openrouter` | B at 1,500 | 3/3 | 3/3 | 3/3 / 3/3 | stop:3 | 1,837 / 878 (750) |
+| `judge-groq` | 300 | 5/5, verdict 5/5 | — | — | stop:5 | 1,062 / 98 (25) |
+| `judge-gemini` | 300 | 2/2, verdict 2/2 | — | — | stop:2 | 955 / 48 |
+
+Embeddings (free key): default dimension 3,072, margin PT↔translation minus PT↔unrelated 0.453; `dimensions: 768` accepted (returned 768), similarities 0.916 / 0.426 / 0.440, margin 0.490; batches of 10, 25 and 50 accepted (latency 1.2 s, 1.5 s, 2.8 s); no `x-ratelimit` headers. The paid embedding check was refused by the guard in this run (cap 0); run 1 confirmed the paid key returns 3,072 dimensions.
+
+Next step: the implementer does step 9 (report) from the three results files: `spikes/data/provider_smoke.json` (run 1), and the two files above (run 2). Run 2 supersedes run 1 for every slot it ran; `paid-gemini` uses the same model as `free-gemini` and was not rerun.
 
 ## Review (reviewer)
