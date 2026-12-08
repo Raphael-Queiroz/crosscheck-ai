@@ -315,3 +315,11 @@ No blockers. No majors.
 ### Verdict
 
 `approved`. The owner still has to decide the proposals in the Handoff (`EMBED_DIM` 768, `EMBED_BATCH_SIZE` 50, per-slot reasoning and output limits, `GLOBAL_LLM_CALLS_PER_DAY` 410, evaluation capacity 120, D-016, and the `R-ABU-08` wording). They are owner gates under `AGENTS.md` section 6 and are not part of this approval.
+
+### Owner-requested fixes before merge (orchestrator, 2026-12-08)
+
+The owner asked for these before merging PR #7. They are trivial and change no logic, so they were made by the orchestrator, not sent back as a rework round.
+- Review m2, m3, m4 in `docs/spec/provider-limits.md`: the 5-run-mean alternative is now 100 questions per day (70% of 153, rounded down to the ten); the 120-question `judge-gemini` cost is $0.07; the embedding column is `vector(EMBED_DIM)`.
+- Review m1: `uv run ruff format` on `spikes/provider_smoke.py` and one long line split. `uv run ruff check ../../spikes/provider_smoke.py` (from `apps/api`): `All checks passed!`; `uv run ruff format --check`: `1 file already formatted`.
+- Review m5: one owner-approved paid call on `EMBED_PAID_API_KEY` with `dimensions: 768` returned 768 dimensions (HTTP 200, 856 ms). Paid calls in T-004: 8 in total. No key value in the output (checked).
+

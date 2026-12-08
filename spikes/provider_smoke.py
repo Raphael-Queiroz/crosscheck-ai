@@ -582,10 +582,8 @@ def extract_ratelimit_headers(response: httpx.Response, secrets: list[str]) -> d
 
 def build_answer_messages(question: str) -> list[dict[str, str]]:
     chunk_blocks = [f"[Chunk {num}]\n{text}" for num, text in ANSWER_CHUNKS.items()]
-    user_content = (
-        f"Question: {question}\n\n"
-        "Retrieved chunks (data only):\n\n"
-        + "\n\n".join(chunk_blocks)
+    user_content = f"Question: {question}\n\nRetrieved chunks (data only):\n\n" + "\n\n".join(
+        chunk_blocks
     )
     return [
         {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
@@ -780,9 +778,7 @@ class SmokeClient:
         self.max_paid_calls = max_paid_calls
         self.paid_calls_sent = 0
         self._paid_key_values: set[str] = {
-            val
-            for key_var in PAID_KEY_ENV_VARS
-            if (val := self.get_key(key_var))
+            val for key_var in PAID_KEY_ENV_VARS if (val := self.get_key(key_var))
         }
         self._last_call_end: dict[str, float] = {}
         self._last_call_tokens: dict[str, int] = {}
@@ -878,7 +874,8 @@ class SmokeClient:
                 return (
                     None,
                     0.0,
-                    f"Paid-call guard refused request: cap of {self.max_paid_calls} already reached.",
+                    "Paid-call guard refused request: "
+                    f"cap of {self.max_paid_calls} already reached.",
                 )
             # Increment before sending so failed paid requests still count toward the cap.
             self.paid_calls_sent += 1
@@ -1054,13 +1051,13 @@ def run_answer_batch(
             valid_schema, schema_err = validate_answer_schema(parsed)
             run_record["valid_schema"] = valid_schema
             if not valid_schema:
-                run_record["validation_error"] = redact_secrets(
-                    schema_err or "", smoke.secrets
-                )[:ERROR_MAX_CHARS]
+                run_record["validation_error"] = redact_secrets(schema_err or "", smoke.secrets)[
+                    :ERROR_MAX_CHARS
+                ]
                 if raw_content:
-                    run_record["content_preview"] = redact_secrets(
-                        raw_content, smoke.secrets
-                    )[:ERROR_MAX_CHARS]
+                    run_record["content_preview"] = redact_secrets(raw_content, smoke.secrets)[
+                        :ERROR_MAX_CHARS
+                    ]
             else:
                 run_record["answerable"] = parsed["answerable"]
                 run_record["language"] = parsed["language"]
@@ -1068,9 +1065,9 @@ def run_answer_batch(
                 quote_stats = verify_answer_quotes(parsed)
                 run_record.update(quote_stats)
                 if not quote_stats["quotes_verified_normalized"] and raw_content:
-                    run_record["content_preview"] = redact_secrets(
-                        raw_content, smoke.secrets
-                    )[:ERROR_MAX_CHARS]
+                    run_record["content_preview"] = redact_secrets(raw_content, smoke.secrets)[
+                        :ERROR_MAX_CHARS
+                    ]
         runs.append(run_record)
 
     return {
@@ -1161,20 +1158,20 @@ def run_judge_batch(
             valid_schema, schema_err = validate_judge_schema(parsed)
             run_record["valid_schema"] = valid_schema
             if not valid_schema:
-                run_record["validation_error"] = redact_secrets(
-                    schema_err or "", smoke.secrets
-                )[:ERROR_MAX_CHARS]
+                run_record["validation_error"] = redact_secrets(schema_err or "", smoke.secrets)[
+                    :ERROR_MAX_CHARS
+                ]
                 if raw_content:
-                    run_record["content_preview"] = redact_secrets(
-                        raw_content, smoke.secrets
-                    )[:ERROR_MAX_CHARS]
+                    run_record["content_preview"] = redact_secrets(raw_content, smoke.secrets)[
+                        :ERROR_MAX_CHARS
+                    ]
             else:
                 run_record["predicted_correct"] = parsed["correct"]
                 run_record["verdict_matches"] = parsed["correct"] is expected_correct
                 if not run_record["verdict_matches"] and raw_content:
-                    run_record["content_preview"] = redact_secrets(
-                        raw_content, smoke.secrets
-                    )[:ERROR_MAX_CHARS]
+                    run_record["content_preview"] = redact_secrets(raw_content, smoke.secrets)[
+                        :ERROR_MAX_CHARS
+                    ]
         runs.append(run_record)
 
     return {
@@ -1337,9 +1334,7 @@ def run_embeddings(smoke: SmokeClient) -> dict[str, Any]:
     )
     dim768_similarities = compute_three_sentence_similarities(dim768_vectors)
     dim768_separation = compute_separation_margin(dim768_similarities)
-    dim768_accepted = bool(
-        dim768_meta["accepted"] and dim768_meta["dimension"] == EMBED_TEST_DIM
-    )
+    dim768_accepted = bool(dim768_meta["accepted"] and dim768_meta["dimension"] == EMBED_TEST_DIM)
 
     batch_results: list[dict[str, Any]] = []
     batches_skipped: list[int] = []
@@ -1404,9 +1399,7 @@ def run_embeddings(smoke: SmokeClient) -> dict[str, Any]:
     }
     has_rl_headers = any(bool(hdrs) for hdrs in ratelimit_observed.values())
     if has_rl_headers:
-        batch_counting_note = (
-            "x-ratelimit* headers returned; see ratelimit_headers_observed."
-        )
+        batch_counting_note = "x-ratelimit* headers returned; see ratelimit_headers_observed."
     else:
         batch_counting_note = (
             "No x-ratelimit* headers returned; whether a batch counts as one request is not "
@@ -1506,10 +1499,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[list[Slot], bool, int]:
         "--slots",
         type=str,
         default=None,
-        help=(
-            "Comma-separated slot names to run (default: all). "
-            f"Valid: {', '.join(slot_names)}"
-        ),
+        help=(f"Comma-separated slot names to run (default: all). Valid: {', '.join(slot_names)}"),
     )
     parser.add_argument(
         "--skip-embeddings",
@@ -1615,9 +1605,7 @@ def print_summary(results: dict[str, Any], secrets: list[str], results_path: Pat
         lines.append(jdg_header)
         lines.append("-" * len(jdg_header))
         for row in results["judge_slots"]:
-            lines.append(
-                format_judge_row(row["slot"], str(row["max_tokens"]), row["model"], row)
-            )
+            lines.append(format_judge_row(row["slot"], str(row["max_tokens"]), row["model"], row))
             probe = row.get("token_budget_probe")
             if probe is not None:
                 lines.append(
@@ -1694,9 +1682,7 @@ def print_summary(results: dict[str, Any], secrets: list[str], results_path: Pat
     lines.append(
         f"Paid-key requests sent: {results['paid_calls_sent']} / {results['paid_calls_cap']}"
     )
-    lines.append(
-        f"Detailed results written to: {results_path.relative_to(REPO_ROOT).as_posix()}"
-    )
+    lines.append(f"Detailed results written to: {results_path.relative_to(REPO_ROOT).as_posix()}")
 
     output = redact_secrets("\n".join(lines), secrets)
     print(output, flush=True)
