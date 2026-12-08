@@ -1,6 +1,6 @@
 # T-002 — Provider keys and real free-tier limits
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** Owner, with Claude Code writing the document
@@ -110,3 +110,5 @@ Reviewed from `git diff main...HEAD` (1 commit, `d703696`) on a clean working tr
 **Verdict.** approved
 
 **Writer follow-up.** Minor findings 1, 2 and 4 fixed in `provider-limits.md` and `architecture.md` after the review. Finding 3 is handled in the T-004 spec before T-004 starts.
+
+**Owner approval.** 2026-12-08: owner approved `GLOBAL_LLM_CALLS_PER_DAY` = 420, `GLOBAL_EMBED_CALLS_PER_DAY` = 700 and D-015, and asked for the two notes now in `provider-limits.md` ("Notes for later tasks").

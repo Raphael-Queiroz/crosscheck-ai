@@ -53,6 +53,22 @@ Estimate of one answer call: input about 2,700 tokens (`RETRIEVAL_TOP_K` 8 chunk
 - `GLOBAL_LLM_CALLS_PER_DAY` = 70% of 610 = 427, rounded down to **420**.
 - `GLOBAL_EMBED_CALLS_PER_DAY` = 70% of the free embedding limit of 1,000 RPD = **700**. T-004 checks whether one request with several texts counts as one request.
 
+## Notes for later tasks
+
+**Daily quota exhaustion (for T-021).** `free-groq` (about 60 answers per day, bound by tokens per day) and `free-openrouter` (50 requests per day) run out of daily quota early. When a provider's error says the daily quota is exhausted (as opposed to a per-minute limit), the slot must rest until that quota resets (OpenRouter: 00:00 UTC; Groq and Google: the reset time the provider reports), not only for `LLM_SLOT_COOLDOWN_SECONDS`. T-021 tells the two cases apart from the provider's response and tests both.
+
+**Evaluation capacity per day (for T-013, T-014, T-028).** One evaluated question costs one answer call and two judge calls, one on `judge-groq` and one on `judge-gemini`. Estimate of one judge call: about 1,300 input tokens (question, reference answer, system answer and rubric) and 200 output tokens, so about 1,500 tokens; T-004 measures it.
+
+| Resource | Binding daily limit | Questions per day |
+|---|---|---|
+| `judge-groq` | 200,000 tokens per day / 1,500, shared with `free-groq` | 133 |
+| `judge-gemini` | 10,000 RPD | 10,000 |
+| Answer slot pinned to `free-gemini` | 500 RPD, shared with the demo | 500 |
+
+- `judge-groq` is the bound: at most **133** judged questions per day, and only if `free-groq` serves no demo traffic that day. Plan with **90** questions per day (70%, the same margin as the global ceilings).
+- A golden set larger than 90 questions needs a run spread over several days, or a third judge on another provider; the curation report (T-013, T-014) states which.
+- Paid cost of a 90-question run: `judge-gemini` about $0.11 (1,300 × $0.50 + 200 × $3.00 per million, per call); with the answer slot pinned to `paid-gemini` instead of `free-gemini`, about $0.21 more. Both stay within the prepaid budget. Whether the judges' spend counts toward `PAID_DAILY_CAP_USD` is decided in T-028.
+
 ## Models seen and not used
 
 - Gemma 4 (31B, 26B) on the free tier: 14,400 RPD but 16,000 TPM (about 4 answers per minute), and the pricing page gives no API model ID. Candidate to add after T-004 if it can be called through the OpenAI-compatible endpoint.

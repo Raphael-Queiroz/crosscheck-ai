@@ -14,7 +14,7 @@ Done when: CI is green on the renamed repository, real provider limits are writt
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
 | T-001 | Repository baseline and identity | R-OPS-03, R-OPS-04 | no | done | 0 |
-| T-002 | Provider keys and real free-tier limits (owner) | R-LLM-01 | no | approved | 0 |
+| T-002 | Provider keys and real free-tier limits (owner) | R-LLM-01 | no | done | 0 |
 | T-003 | PDF extraction spike on FAA candidates | R-ING-01, R-ING-02 | no | spec-ready | 0 |
 | T-004 | Provider smoke test: structured output and embeddings | R-LLM-01, R-LLM-05, R-ANS-01 | no | spec-ready | 0 |
 | T-005 | UI direction brief (owner approves) | R-UI-01..06, R-WID-05 | no | spec-ready | 0 |
