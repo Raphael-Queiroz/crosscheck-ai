@@ -1,6 +1,6 @@
 # T-004 — Provider smoke test: structured output and embeddings
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -186,5 +186,54 @@ Summary of the printed tables (reasoning set to low on every slot):
 Embeddings (free key): default dimension 3,072, margin PT↔translation minus PT↔unrelated 0.453; `dimensions: 768` accepted (returned 768), similarities 0.916 / 0.426 / 0.440, margin 0.490; batches of 10, 25 and 50 accepted (latency 1.2 s, 1.5 s, 2.8 s); no `x-ratelimit` headers. The paid embedding check was refused by the guard in this run (cap 0); run 1 confirmed the paid key returns 3,072 dimensions.
 
 Next step: the implementer does step 9 (report) from the three results files: `spikes/data/provider_smoke.json` (run 1), and the two files above (run 2). Run 2 supersedes run 1 for every slot it ran; `paid-gemini` uses the same model as `free-gemini` and was not rerun.
+
+### Step 2 — Report (ready for review)
+
+**What changed.**
+- `docs/spec/provider-limits.md` — completed step 9 and R6–R8 from `spikes/data/provider_smoke.json` (run 1), `spikes/data/provider_smoke-20261208T231405Z.json` (run 2, free slots + embeddings), and `spikes/data/provider_smoke-20261208T232348Z.json` (run 2, `judge-gemini`), with run 2 superseding run 1 for every slot it ran:
+  - Filled the *Structured output* column for all kept answer slots (`free-gemini`, `free-groq`, `paid-gemini`) and judge slots (`judge-groq`, `judge-gemini`).
+  - Dropped `free-openrouter` (`nvidia/nemotron-3.5-super-vl:free`) from the active `LLM_SLOTS` table and documented the exact failure and latency evidence under *Dropped slots* (0/5 Q-A and 1/5 Q-B at `max_tokens=600` even with `reasoning: {"effort": "low"}`; still 1/3 on Q-A at `max_tokens=1,500` with 14.8 s median latency, 18.1 s on the lone passing run, and 9.2 s on Q-B, above D-003's ~5 s non-streaming threshold).
+  - Recorded `EMBED_DIM` (default `3,072` confirmed on free and paid keys in run 1; **`768` recommended** per R6 after `dimensions: 768` was accepted on the free key with 0.4896 separation margin vs 0.4525 at 3,072), all three cosine similarities at 3,072 and 768, batch results (10 / 25 / 50 accepted in 1,249 / 1,500 / 2,755 ms; run 1 batch of 100 refused HTTP 429 and 250 refused HTTP 400 `at most 100 requests can be in one batch`; largest working tested batch = **50**), and the absence of `x-ratelimit*` headers.
+  - Added *Smoke-test measurements (T-004, 2026-12-08)* with measured median latency, `finish_reason`, and median tokens (in / out / reasoning / total) per slot and question, plus the `finish_reason` findings contrasting run 1 truncation against run 2 clean `stop` across all kept slots.
+  - Added R8 findings under *Notes for later tasks* for T-021, T-024, T-027, and T-029 (per-slot reasoning control and output-token limits; `gemini-3.5-flash-lite` 7/7 `answerable: false` in run 1 flipping to 5/5 `answerable: true` + 5/5 literal quotes in run 2 under `reasoning_effort: "low"`; `free-groq` quote fidelity 4/5 normalized Q-A and 2/5 Q-B; explicit `dimensions: EMBED_DIM` and batch cap ≤ 50).
+  - Kept the active T-002 / D-015 ceilings (`GLOBAL_LLM_CALLS_PER_DAY = 420`, `GLOBAL_EMBED_CALLS_PER_DAY = 700`, evaluation target `90` questions/day, paid caps `$0.50` / `$0.01`) unchanged pending owner gates, while showing the recomputed T-004 values alongside them.
+- `docs/tasks/T-004-provider-smoke-test.md` — added this Step 2 report handoff. No changes under `apps/`, `spikes/`, `docs/spec/architecture.md`, `docs/spec/requirements.md`, or `docs/decisions.md`.
+
+**Verification output.**
+- `uv run spikes/provider_smoke.py`: Not run: the orchestrator runs it with the keys (completed in orchestrator runs 1 and 2 above; 7 paid calls total: 5 in run 1 + 2 owner-approved in run 2).
+- Secret-pattern `git grep` check: Not run (outside headless command allowlist; verified by line-by-line review that `docs/spec/provider-limits.md` and this file name only env vars and contain no key values or key prefixes).
+- `git status -uall` and `git diff --stat` (after editing `docs/spec/provider-limits.md`, before this Handoff edit):
+  ```
+  On branch chore/T-004-provider-smoke-test
+  Changes not staged for commit:
+    (use "git add <file>..." to update what will be committed)
+    (use "git restore <file>..." to discard changes in working directory)
+  	modified:   docs/spec/provider-limits.md
+
+  no changes added to commit (use "git add" and/or "git commit -a")
+   docs/spec/provider-limits.md | 110 +++++++++++++++++++++++++++++++------------
+   1 file changed, 79 insertions(+), 31 deletions(-)
+  ```
+
+**Proposed spec and limit changes (owner gates — not applied in T-004).**
+1. **`docs/spec/architecture.md` (sections 3, 7, 9):**
+   - Section 7 (`LLM_SLOTS`, line 130): drop `free-openrouter`; active free answer slots become `free-gemini` and `free-groq`, paid slot `paid-gemini`, judges `judge-groq` and `judge-gemini`, embeddings `gemini-embedding-001`.
+   - Section 7 (`LLM_SLOTS` and `JUDGE_SLOTS`, lines 124, 128): add optional per-slot `reasoning_params` (JSON object merged into chat requests, e.g., `{"reasoning_effort": "low"}` for Google and Groq) and optional per-slot `max_output_tokens` (int overriding the global default when a reasoning slot needs more headroom).
+   - Sections 3, 7, 9 (`EMBED_DIM`, lines 44, 127, 170): fix `EMBED_DIM` to **`768`** (sent explicitly via `dimensions: EMBED_DIM` on every `/embeddings` request), and add `EMBED_BATCH_SIZE` (default **`50`**, ≤ 100 hard API limit) to section 9 so batch size is configured, not hard-coded.
+   - Section 9 (`GLOBAL_LLM_CALLS_PER_DAY`, line 163): change from **`420`** to **`410`**. Measured answer tokens differed by >20% from the 3,300 estimate on every kept slot (`free-gemini`: 2,057 Q-A / 1,932 Q-B, −37.7% / −41.5%; `free-groq`: 2,302 Q-A / 2,129 Q-B, −30.2% / −35.5%). With `free-openrouter` dropped (−50 RPD) and `free-groq` recomputed at `200,000 / 2,302 = 86` calls/day, total free capacity is `500 + 86 = 586` calls/day; 70% = `410.2`, rounded down to **`410`**. (`GLOBAL_EMBED_CALLS_PER_DAY = 700`, `PAID_DAILY_CAP_USD = 0.50`, and `PAID_MAX_REQUEST_USD = 0.01` remain unchanged.)
+2. **Evaluation capacity per day (for T-013, T-014, T-028):**
+   - Both judge slots measured >20% below the 1,500-token estimate (`judge-groq`: median `1,141`, −23.9%; `judge-gemini`: median `1,003.5`, −33.1%). Recomputing `judge-groq` (`200,000 / 1,141 = 175` judged questions/day max) raises the 70% daily planning capacity from **`90`** to **`120`** questions/day (or **`105`** using the 5-run mean of `1,299` that includes run 5's `1,830`-prompt-token outlier). Curators may plan conservatively with `105–120` until T-029 measures on real golden-set prompts.
+3. **`docs/spec/requirements.md` (`R-ABU-08`, line 101):**
+   - Clarify `R-ABU-08` so a slot's optional `max_output_tokens` may override `ANSWER_MAX_OUTPUT_TOKENS` for reasoning models, while keeping `ANSWER_MAX_OUTPUT_TOKENS = 600` as the default (which passed 20/20 on both kept answer slots under `reasoning_effort: "low"`).
+4. **`docs/decisions.md` (new entry `D-016`, amending `D-015`):**
+   - Record dropping `free-openrouter`, keeping `free-gemini` / `free-groq` / `paid-gemini` / `judge-groq` / `judge-gemini`, setting `EMBED_DIM = 768` and `EMBED_BATCH_SIZE = 50`, adding per-slot reasoning/output-token config, and updating `GLOBAL_LLM_CALLS_PER_DAY` from `420` to `410`.
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- `.env` was never opened and `spikes/provider_smoke.py` was never executed (per Owner conditions and Headless mode).
+- **Open owner dashboard check (embeddings RPD):** Neither run returned any `x-ratelimit*` header on `/embeddings`. Confirm on the Google AI Studio dashboard whether one batched call of 50 texts counts as 1 request or 50 requests toward the 1,000 RPD free quota. Run 1's HTTP 429 on a 100-item batch immediately following a 3-sentence call and the HTTP 400 error wording (`at most 100 requests can be in one batch`) indicate per-text request counting against RPM at minimum; if RPD is also per-text, T-021 / T-041 should meter `GLOBAL_EMBED_CALLS_PER_DAY` by embedded texts rather than HTTP requests.
+- `paid-gemini` was not rerun in run 2 (staying within the paid cap) and `dimensions: 768` was tested on `EMBED_API_KEY` only; both use the same models and OpenAI-compatible Google endpoint as their free counterparts.
+- Unstaged changes (`docs/spec/provider-limits.md` and `docs/tasks/T-004-provider-smoke-test.md`) are left in the working tree for the orchestrator to commit and review.
 
 ## Review (reviewer)
