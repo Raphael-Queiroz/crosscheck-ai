@@ -1,6 +1,6 @@
 # T-004 — Provider smoke test: structured output and embeddings
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -237,3 +237,81 @@ Next step: the implementer does step 9 (report) from the three results files: `s
 - Unstaged changes (`docs/spec/provider-limits.md` and `docs/tasks/T-004-provider-smoke-test.md`) are left in the working tree for the orchestrator to commit and review.
 
 ## Review (reviewer)
+
+Reviewed in a new session from the files: `git diff main...HEAD` (commits `0cf1441`..`58f0ea3`), `spikes/provider_smoke.py`, `docs/spec/provider-limits.md`, and the three gitignored results files `spikes/data/provider_smoke.json` (run 1), `spikes/data/provider_smoke-20261208T231405Z.json` (run 2, free slots and embeddings) and `spikes/data/provider_smoke-20261208T232348Z.json` (run 2, `judge-gemini`). I did not run the script against providers and did not open `.env`.
+
+### Requirements
+
+| ID | Result | Evidence |
+|---|---|---|
+| `R-LLM-01` | pass | Every call goes through one OpenAI-compatible `/chat/completions` path (`provider_smoke.py:914-991`), and the slots are data (`SLOTS`, `:72-145`). The report names the kept slots and says why `free-openrouter` was dropped (`provider-limits.md:7,17-21`). |
+| `R-LLM-05` | pass | One embedding model with a free and a paid key (`:147-154`, `:1314-1430`). Run 1 JSON: free and paid both return 3,072 dimensions, `same_dimension_as_free: true`. See minor m5: `dimensions: 768` was not checked on the paid key. |
+| `R-ANS-01` | pass | The answer schema matches `architecture.md` section 5 (`:309-347`) and is checked in full (`:628-654`). Run 2 JSON: `free-gemini` and `free-groq` give 5/5 valid on both Q-A and Q-B. |
+| `R-EVL-05` | pass | Judges on two providers (`judge-groq`, `judge-gemini`). Run 2 JSON: 5/5 and 2/2 valid, with 5/5 and 2/2 verdicts matching. The candidates alternate starting with the correct one (`:1138`). |
+
+### Spec items and rework items
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1. Slots and `.env` | pass | Six slots whose RPM and TPM match `provider-limits.md` (`:72-145`). `.env` is parsed with no dependency and kept in memory (`:487-508`). PEP 723 with `httpx==0.29.0` only (`:1-6`). |
+| 2. Answer slots | pass | 8 chunks of 966-1,021 chars, chunk 2 PT and chunk 6 EN (`:176-291`; `prompt_stats` in the JSON). Full-schema validity (`:628-654`). Quotes counted both literal and normalized as `R-ANS-02`, needing at least one citation and a chunk that was sent (`:657-689`). Records `finish_reason`, reasoning tokens and medians (`:994-1013`). |
+| 3. Judges | pass | Judge prompt 4,914 / 4,854 chars. Strict schema (`:441-456`, `:692-701`), `max_tokens` 300 (`:34`, `:1192`), verdict matches recorded (`:1172-1183`). |
+| 4. Embeddings | pass | Dimension, the three similarities, `x-ratelimit*` capture with the note when none come back (`:574-580`, `:1400-1414`), and the paid check (`:1423-1432`). |
+| 5. Pacing, no retries | pass | Per-key wait of `max(60/RPM, tokens×60/TPM)`, keyed by a hash of the key value, so `free-groq` and `judge-groq` share one budget (`:804-829`). One `post` per run and no retry loop (`:892`). See minor m7. |
+| 6. Paid-call guard | pass | The count goes up before sending, so a failed request counts (`:876-884`). The guard refuses once the cap is reached (`:855-882`). |
+| 7. No secrets in output | pass | `Authorization: Bearer` header only, never the key in the URL (`:886-889`). Every saved or printed string is redacted, including URL-encoded variants (`:511-536`, `:571`, `:579`, `:896`, `:1701`, `:1772`). Errors are cut to 300 chars (`:38`, `:571`). |
+| 8. Results file | pass | One row per slot (`:1579-1702`). The JSON goes under `spikes/data/`, which `.gitignore:46` ignores (`git check-ignore` confirms). |
+| 9. Report | pass | Structured output column, `EMBED_DIM`, tokens per call, batches, similarities, `finish_reason` findings, kept and dropped slots (`provider-limits.md:13-76`). Ceiling and capacity proposals are in the Handoff only. |
+| R1 reasoning per slot | pass | `reasoning_effort: "low"` for Groq and Gemini, `reasoning: {"effort": "low"}` for OpenRouter (`:83-143`). Merged into the payload (`:1032`, `:1145`) and recorded as `reasoning_setting` (`:1123`, `:1213`; present in the run 2 JSON). |
+| R2 question B | pass | `ANSWER_QUESTION_B` (`:167-174`). Each question gets the same runs and its own metrics (`:1089-1114`). |
+| R3 token budget probe | pass | Free slots only, triggered by any `length`, 3 runs at 1,500 tokens (`:1098-1108`, `:1195-1204`). Exercised on `free-openrouter` Q-A and Q-B (run 2 JSON). |
+| R4 CLI and paid cap | pass | `--slots`, `--skip-embeddings`, `--max-paid` with default 0 (`:37`, `:1500-1546`). `uv run --script spikes/provider_smoke.py --help` works without keys and prints all three options with "default: 0". |
+| R5 file per run | pass | `provider_smoke-<UTC>.json`, made collision-safe (`:1487-1497`). The run 1 file is unchanged (mtime 20:00, before both run 2 files). |
+| R6 dimension 768 | pass | `:1329-1342`, `:1374-1398`. Run 2 JSON: accepted, 768 returned, 0.9157 / 0.4261 / 0.4402, margin 0.4896, recommendation 768. |
+| R7 batches 10/25/50 | pass | `:158`, `:1344-1365`, pacing per text (`:1242`, `:819-820`). Run 2 JSON: all three HTTP 200 in 1,248.5 / 1,499.8 / 2,755.0 ms. |
+| R8 findings | pass | Per-slot reasoning and output limit (`provider-limits.md:100`). The 7-of-7 `answerable: false` from run 1 (`:102`). Changes to `architecture.md` and `requirements.md` are proposed in the Handoff only. |
+| Verification: paid calls | pass, with a note | 5 in run 1 plus 2 in run 2, 7 in total, above the original 5. The 2 extra calls on `judge-gemini` are recorded in the Spec as owner-approved, and run 2's JSON shows `paid_calls_sent` 0/0 and 2/2. |
+| Verification: no key | pass | The `git grep -nE "AIza…|gsk_…|sk-or-v1-…"` given in the brief returns nothing (exit 1). The same pattern finds 0 matches in `git log main..HEAD -p` and in all three results files (`Bearer` also 0). I printed counts only. |
+
+### Report against the results files
+
+Spot-checked against the JSON, and all of these match: valid counts, answerable counts, literal and normalized quotes, finish reasons per run, median latency and tokens per slot and question (for example `free-groq` Q-A per-run totals 2,186 / 2,334 / 2,302 / 2,239 / 2,343, median 2,302), the probe figures (1,418 out and 1,167 reasoning in 18,067 ms; Q-B probe 853 / 1,009 / 878), the `judge-groq` run 5 outlier of 1,830 prompt tokens with a 5-run mean of 1,299, `judge-gemini` run 1 hidden tokens of 284 and 234 (total minus prompt minus completion), and the embedding similarities, margins, latencies and batch results.
+
+Arithmetic recomputed: 200,000 / 2,302 = 86.9, so 86. 500 + 86 = 586. 70% of 586 = 410.2, so 410. 200,000 / 1,141 = 175.3, so 175. 70% of 175 = 122.5, so 120 when rounded down to the ten as T-002 did. Paid Q-A answer = $0.0012551, Q-B = $0.0009734, `judge-gemini` call = $0.000623. Percentages: −37.7 / −41.5 / −30.2 / −35.5 / −23.9 / −33.1 %. All correct except m2 and m3 below.
+
+### Checks run
+
+```
+$ cd apps/api && uv run ruff check ../../spikes/provider_smoke.py
+E501 Line too long (102 > 100)
+   --> E:\Portfolio\projetos\01-crosscheck-ai\spikes\provider_smoke.py:881:101
+Found 1 error.
+$ uv run ruff format --check ../../spikes/provider_smoke.py
+1 file would be reformatted
+```
+
+The repository root has no ruff config, so ruff was run from `apps/api` using its config.
+
+### Must not contain
+
+- Secrets: none (see above).
+- `docs/spec/architecture.md`, `docs/spec/requirements.md`, `docs/decisions.md`, `apps/`: not in the diff (`git diff main...HEAD --name-only` on those paths is empty).
+- New dependencies: none in `apps/`. The script uses only `httpx==0.29.0`, as the spec says.
+- `.gitignore`: not changed. `spikes/data/` was already ignored on `main`.
+
+### Findings
+
+No blockers. No majors.
+
+- **m1 (minor):** ruff fails on the script: 1 × E501 at `provider_smoke.py:881`, and `ruff format` would rewrite 10 places. `spikes/` is not part of CI and the spec waives tests. `spikes/pdf_extraction.py` from T-003 fails the same way and was merged.
+- **m2 (minor):** `provider-limits.md:116`: "or **105** at the 5-run mean" breaks the rounding used everywhere else. 70% of 153 = 107.1, which gives 100 rounded down to the ten (as for 410, 120 and 90), or 107 rounded down to the unit. Also, "122.5, rounded down" gives 120 only under the ten rule, and the line should say so.
+- **m3 (minor):** `provider-limits.md:118`: 120 × $0.000623 = $0.0748, which rounds to **$0.07**, not $0.08.
+- **m4 (minor):** `provider-limits.md:104` says "the `vector(768)` column". `architecture.md:44` defines `vector(EMBED_DIM)`, so the column is 768 only if the proposal is approved.
+- **m5 (minor):** `EMBED_DIM` = 768 is recommended, but `dimensions: 768` was checked only on the free key. The paid fallback (`R-LLM-05`) at 768 is not confirmed. The Handoff Notes say this, but `provider-limits.md:33` does not list it as an open check. It needs one paid call, which is an owner gate.
+- **m6 (minor):** `paid-gemini` is marked **Kept** from run 1 evidence, which was 2/2 `answerable: false`, the failure mode the rework fixed. That it works with `reasoning_effort: "low"` is inferred from `free-gemini` (same model), not measured. The table cell says so. T-021 should confirm it on the first paid call.
+- **m7 (minor, note for T-021):** Embedding pacing waits on the *previous* call's text count (`:819-820`), not the next one's. A 1-text call followed by a 100-text batch would go out after 0.6 s, which is the run 1 failure pattern. Run 2's order (3, 3, 10, 25, 50) stayed under the limit. The provider layer should pace on the batch about to be sent.
+- **m8 (minor):** The branch also flips T-003 to `done` (`docs/PLAN.md`, `docs/tasks/T-003-pdf-extraction-spike.md`, commit `632ae8d`). This is orchestrator housekeeping unrelated to T-004 and harmless.
+
+### Verdict
+
+`approved`. The owner still has to decide the proposals in the Handoff (`EMBED_DIM` 768, `EMBED_BATCH_SIZE` 50, per-slot reasoning and output limits, `GLOBAL_LLM_CALLS_PER_DAY` 410, evaluation capacity 120, D-016, and the `R-ABU-08` wording). They are owner gates under `AGENTS.md` section 6 and are not part of this approval.
