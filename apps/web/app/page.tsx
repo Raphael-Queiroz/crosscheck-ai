@@ -49,7 +49,7 @@ function ApiStatusFallback() {
 export default function Home() {
   return (
     <main>
-      <h1>Project Template</h1>
+      <h1>Crosscheck</h1>
       <Suspense fallback={<ApiStatusFallback />}>
         <ApiStatus />
       </Suspense>
