@@ -28,11 +28,16 @@ One model, free key first and paid key second (`R-LLM-05`).
 
 ## Judges (`JUDGE_SLOTS`)
 
-Two slots from different providers (`R-EVL-05`). Proposed: `free-groq` (`openai/gpt-oss-120b`) and a judge on the paid Gemini project, `gemini-3-flash-preview` ($0.50 / $3.00 per 1M tokens; paid limits 1,000 RPM, 10,000 RPD, 2,000,000 TPM). T-004 confirms both return the judge schema.
+Two slots from different providers (`R-EVL-05`). T-004 confirms both return the judge schema.
+
+| Slot | Provider and tier | Key variable | Model | Base URL | RPM | RPD | TPM | Structured output | Data use of the tier | Price per 1M tokens (in / out) | Checked |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `judge-groq` | Groq, Free plan | `GROQ_API_KEY` | `openai/gpt-oss-120b` | `https://api.groq.com/openai/v1` | 30 | 1,000 (and 200,000 tokens per day, shared with `free-groq`) | 8,000 | T-004 | As `free-groq`. | $0 / $0 | 2026-12-08 |
+| `judge-gemini` | Google AI Studio, paid tier "Pago 1" | `GEMINI_PAID_API_KEY` | `gemini-3-flash-preview` | `https://generativelanguage.googleapis.com/v1beta/openai/` | 1,000 | 10,000 | 2,000,000 | T-004 | Paid tier: not used for training. | $0.50 / $3.00 | 2026-12-08 |
 
 ## Paid billing
 
-The `crosscheck-paid` project is isolated from the free project. Billing is Cloud Prepay with R$ 30.00 prepaid and automatic reload **off**, plus about US$ 10 per month of Google Developer Program credits, which are consumed first. `PAID_DAILY_CAP_USD` (0.50) and `PAID_MAX_REQUEST_USD` (0.01) are unchanged: one answer on `paid-gemini` costs about $0.0024 (estimate below), so the daily cap allows about 200 paid answers.
+The `crosscheck-paid` project is isolated from the free project. Billing is Cloud Prepay with R$ 30.00 prepaid and automatic reload **off**, plus about US$ 10 per month of Google Developer Program credits, which are consumed first. `PAID_DAILY_CAP_USD` (0.50) and `PAID_MAX_REQUEST_USD` (0.01) are unchanged: one answer on `paid-gemini` costs about $0.0023 (2,700 × $0.30 + 600 × $2.50 per million; estimate below), so the daily cap allows about 215 paid answers.
 
 ## Global daily ceilings
 
@@ -43,7 +48,7 @@ Estimate of one answer call: input about 2,700 tokens (`RETRIEVAL_TOP_K` 8 chunk
 | `free-gemini` | 500 RPD | 500 |
 | `free-groq` | 200,000 tokens per day / 3,300 | 60 |
 | `free-openrouter` | 50 RPD | 50 |
-| **Total** | | **610** |
+| **Total** | — | **610** |
 
 - `GLOBAL_LLM_CALLS_PER_DAY` = 70% of 610 = 427, rounded down to **420**.
 - `GLOBAL_EMBED_CALLS_PER_DAY` = 70% of the free embedding limit of 1,000 RPD = **700**. T-004 checks whether one request with several texts counts as one request.

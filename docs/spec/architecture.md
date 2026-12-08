@@ -127,7 +127,7 @@ One module exposes `generate(messages, schema)` and `embed(texts)`.
 - **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, with `EMBED_API_KEY` first and `EMBED_PAID_API_KEY` second. There is no fallback to another embedding model.
 - **Judges** for the evaluation come from `JUDGE_SLOTS`, same shape, two slots from different providers.
 
-Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002). Free slots: `free-gemini`, `free-groq`, `free-openrouter`; paid slot: `paid-gemini`; embeddings: `gemini-embedding-001` on the free and paid Google keys; judges: `free-groq` and a paid Gemini slot. T-004 confirms each slot.
+Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002). Free slots: `free-gemini`, `free-groq`, `free-openrouter`; paid slot: `paid-gemini`; embeddings: `gemini-embedding-001` on the free and paid Google keys; judges: `judge-groq` and `judge-gemini`. T-004 confirms each slot.
 
 ## 8. Ingestion and widget
 
