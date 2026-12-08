@@ -1,6 +1,6 @@
 # T-001 — Repository baseline and identity
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -117,3 +117,73 @@ Answered in the Spec section by the writer (items 1–4 of What to build and Ver
 - Unstaged changes were left in the working tree as instructed (`git commit` is outside the headless allowlist).
 
 ## Review (reviewer)
+
+Reviewed from `git diff main...HEAD` (7 commits, `7dd1869`..`0ba0652`) on a clean working tree. All commands below were run by the reviewer outside the sandbox.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-OPS-03` | pass | `.github/workflows/ci.yml:68-69` adds step `Build` (`npm run build`) in job `web`, after `Check types` (`:65-66`), with `working-directory: apps/web`. Job `images` still `needs: [api, web]`, so publishing now waits for the build too; the publish and deploy jobs are unchanged by the diff. The same eight commands pass locally (output below). Green pipeline on GitHub is confirmed only once the PR runs. |
+| `R-OPS-04` | pass | `apps/api/app/config.py:9` defines one field, `database_url`; `.env.example:11-12` adds the comment and `DATABASE_URL=` (absent on `main`: `git show main:.env.example \| grep -c DATABASE_URL` → `0`). Acceptance test `apps/api/tests/test_env_example.py::test_every_setting_is_listed` passes. The diff adds no limit or threshold. |
+
+**Commands run by the reviewer.**
+
+- `apps/api`: `uv sync --locked` (exit 0)
+  ```
+  Resolved 36 packages in 0.78ms
+  Checked 33 packages in 3ms
+  ```
+- `apps/api`: `uv run ruff check .` (exit 0)
+  ```
+  All checks passed!
+  ```
+- `apps/api`: `uv run ruff format --check .` (exit 0)
+  ```
+  7 files already formatted
+  ```
+- `apps/api`: `uv run pytest -v` (exit 0, no database running)
+  ```
+  tests/test_health.py::test_health_reports_error_when_database_is_down PASSED [100%]
+  ...
+  ======================== 3 passed, 1 warning in 0.48s =========================
+  ```
+  (The warning is an upstream `opentelemetry._logs` deprecation inside FastAPI, not from the diff.)
+- `apps/web`: `npm ci` (exit 0)
+  ```
+  found 0 vulnerabilities
+  ```
+- `apps/web`: `npm run lint` (exit 0)
+  ```
+  > web@0.1.0 lint
+  > eslint
+  ```
+- `apps/web`: `npm run typecheck` (exit 0)
+  ```
+  Generating route types...
+  ✓ Types generated successfully
+  ```
+- `apps/web`: `npm run build` (exit 0)
+  ```
+  ✓ Compiled successfully in 244ms
+    Finished TypeScript in 970ms ...
+  ✓ Generating static pages using 4 workers (3/3) in 132ms
+    Finalizing page optimization ...
+  Route (app)
+  ┌ ◐ /
+  └ ○ /_not-found
+  ```
+  The `EPERM ... mkdir '.next\standalone\...'` failure in the Handoff came from the implementer's sandbox, not from the diff: the same build on the same commit succeeds with normal permissions, including the standalone output step.
+- Repo root: `grep -ri "project template" --include="*.md" --include="*.tsx" --include="*.toml" --exclude-dir=node_modules --exclude-dir=docs .` → no output, exit 1 (no matches).
+
+**What the diff must not contain.**
+- Unrelated changes: none. Files outside `docs/` are exactly the six named in What to build plus the acceptance test; `docs/PLAN.md` changes only the T-001 status.
+- Secrets: none. `.env.example` adds a key with an empty value.
+- New dependencies: none (`apps/api/pyproject.toml` changes only `description`; `package.json` and lock files untouched).
+- Hard-coded limits: none.
+- Model output rendered as HTML: not applicable; no rendering logic changed (`page.tsx` changes only the `<h1>` text).
+- Acceptance test: unchanged since the writer's commit `7dd1869` (`git log -- apps/api/tests/test_env_example.py` lists only that commit).
+
+**Findings.**
+1. `minor` — `README.md` (Tests section) drops the sentence that the API checks do not need a running database. The sentence was true (3 tests pass with no database), and `AGENTS.md` section 8 says the opposite (`pytest` "need Postgres"). Not caused by this diff's code; worth aligning in T-054 or a docs task.
+2. `minor` — The Handoff's verification is incomplete (`pytest` full suite, `npm ci`, `npm run build` and the grep not run or failed in the sandbox). Process only; the reviewer ran all of them and they pass.
+
+**Verdict.** approved
