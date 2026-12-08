@@ -1,12 +1,12 @@
 # T-004 — Provider smoke test: structured output and embeddings
 
-- **Status:** in-progress
+- **Status:** changes-requested
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
 - **Reviewer:** Claude Code
 - **Branch:** `chore/T-004-provider-smoke-test`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 - **Depends on:** T-002
 
 ## Spec (writer)
@@ -38,6 +38,16 @@
 7. **No secrets in output.** The script never prints keys, request headers or full request bodies. Any error message it prints or saves passes through a function that replaces every loaded key value with `***`. On an HTTP error it records the status code and at most 300 characters of the provider's message.
 8. **Results file.** The script prints one row per slot and writes everything it measured to `spikes/data/provider_smoke.json` (ignored by Git).
 9. **Report (second implementer step).** After the orchestrator has run the script and noted the run in the Handoff, the implementer reads `spikes/data/provider_smoke.json` (never `.env`) and updates `docs/spec/provider-limits.md`: fills the *Structured output* column, writes `EMBED_DIM`, the measured tokens per answer call and per judge call, the batch result, the three similarities, the `finish_reason` findings, and which slots are kept with the reason for dropping any. If measured tokens per answer call (input plus output) or per judge call differ from the estimates (3,300 and 1,500) by more than 20%, propose new ceiling and evaluation-capacity values in the Handoff; do not change `architecture.md` (owner gate).
+
+**Rework round 1 (writer, after the orchestrator's first run on 2026-12-08).** The first run is summarized under the Handoff. It showed a gap in this spec, not a provider failure: on reasoning models the reasoning tokens count toward `max_tokens`, so `free-groq`, `free-openrouter` and `judge-gemini` were cut off (`finish_reason: length`, empty or broken JSON, or Groq `json_validate_failed`). Also, `gemini-3.5-flash-lite` answered `answerable: false` to the two-part question in 7 of 7 runs, so quotes were never exercised. Change the script as follows; everything else in the spec stands.
+
+R1. **Reasoning control per slot.** Send the lowest reasoning setting each provider documents for the OpenAI-compatible endpoint: `reasoning_effort: "low"` for Groq and for Gemini, and `reasoning: {"effort": "low"}` for OpenRouter. Record the setting used per slot in the results file.
+R2. **Second question.** Add question B, single-part, in Portuguese, answered by chunk 2 alone (how long general maintenance records must be kept). Each answer slot runs question A and question B the same number of times; record every metric per question.
+R3. **Token budget probe.** If a free slot still ends any run with `finish_reason: length` at `max_tokens` = 600 (answers) or 300 (judges), run it 3 more times with `max_tokens` = 1,500 for that question or judge, and record the `completion_tokens` and reasoning tokens it actually used. These extra runs are free-slot calls only.
+R4. **Command-line selection and paid cap.** `--slots name1,name2` runs only the named slots (default: all); `--skip-embeddings` skips step 4; `--max-paid N` sets the paid-call guard for this run (default **0**, so a run sends no paid request unless the orchestrator passes a value the owner approved). The guard counts as before.
+R5. **Results file per run.** Write `spikes/data/provider_smoke-<UTC timestamp>.json` so a later run does not overwrite an earlier one; keep the first run's file as it is.
+
+The orchestrator will first run the free slots only (`--max-paid 0 --skip-embeddings`). `paid-gemini` uses the same model as `free-gemini`; `judge-gemini` is rerun only if the owner approves extra paid calls.
 
 **Acceptance tests.** None; this is a spike.
 
@@ -95,5 +105,20 @@ Answered in the Spec section by the writer: question 1 in step 2 (production-siz
 - `SLOTS` orders `free-openrouter` and `paid-gemini` between `free-groq` and `judge-groq` so Groq's 8,000 TPM budget naturally refills while other providers run; `SmokeClient` still enforces full per-key RPM/TPM waits (keyed by SHA-256 of the loaded key value) if less time has elapsed.
 - `spikes/provider_smoke.py` keeps total planned paid-key calls at exactly 5 (`paid-gemini`: 2, `judge-gemini`: 2, `EMBED_PAID_API_KEY`: 1), and refuses any 6th paid request before sending.
 - Unstaged changes (`spikes/provider_smoke.py` and this task file) are left in the working tree for the orchestrator.
+
+### Orchestrator run 1 (2026-12-08, all slots, 5 of 5 paid calls)
+
+No key value in the printed output, in `spikes/data/provider_smoke.json`, in the script or in this file (checked by searching for each key value). Summary of the printed table:
+
+| Slot | Valid | Quotes ok | Finish | Median tokens in / out (reasoning) |
+|---|---|---|---|---|
+| `free-gemini` | 5/5 | 0/5 (all `answerable: false`) | stop:5 | 1,767 / 25 |
+| `free-groq` | 1/5 | 1/5 | 4 × HTTP 400 `json_validate_failed`, length:1 | 1,989 / 600 (395) |
+| `free-openrouter` | 0/5 | 0/5 | length:5, empty content | 1,853 / 600 (600) |
+| `paid-gemini` | 2/2 | 0/2 (all `answerable: false`) | stop:2 | 1,767 / 25 |
+| `judge-groq` | 2/5, verdict 2/5 | — | 3 × HTTP 400 `json_validate_failed`, stop:2 | 1,091 / 250 (182) |
+| `judge-gemini` | 0/2 | — | length:2 (about 285 hidden reasoning tokens) | 955 / 26 |
+
+Embeddings: dimension 3,072 (free and paid keys); batch of 100 refused with HTTP 429, batch of 250 refused with HTTP 400; no `x-ratelimit` headers; cosine PT↔EN translation 0.919, PT↔unrelated 0.466, EN translation↔unrelated 0.479.
 
 ## Review (reviewer)
