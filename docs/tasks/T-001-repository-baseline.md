@@ -1,6 +1,6 @@
 # T-001 — Repository baseline and identity
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
