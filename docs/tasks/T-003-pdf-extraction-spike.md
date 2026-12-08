@@ -1,6 +1,6 @@
 # T-003 — PDF extraction spike on FAA candidates
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
