@@ -1,6 +1,6 @@
 # T-001 — Repository baseline and identity
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY
@@ -43,5 +43,77 @@
 Answered in the Spec section by the writer (items 1–4 of What to build and Verification). Spec check closed.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `README.md` — replaced template content with Crosscheck title, requirements section 1 paragraph, WIP notice with links to `docs/spec/` and `docs/PLAN.md`, updated `Running locally` and `Tests` (including `uv sync --locked` and `npm run build`), and `License`.
+- `apps/api/pyproject.toml` — updated project description to `"FastAPI service for Crosscheck"`.
+- `apps/web/app/layout.tsx` — updated metadata `title` to `"Crosscheck"` and `description` to `"Verifiable customer-service assistants grounded in company documents."`.
+- `apps/web/app/page.tsx` — updated `<h1>` heading to `Crosscheck`.
+- `.github/workflows/ci.yml` — added `Build` step (`npm run build`) after `Check types` in job `web`.
+- `.env.example` — added `DATABASE_URL=` with a one-line comment noting Docker Compose sets it for the `api` container and it is needed only to run the API outside Docker.
+
+**Verification output.**
+- `uv sync --locked` (`apps/api`):
+  - `uv sync --locked --directory apps/api` failed in the sandbox because the configured uv cache path is outside the sandbox (`error: Could not acquire lock / cause: failed to open file 'E:\IA-Tools\Dados-Cache\uv-cache\.lock': Acesso negado. (os error 5)`).
+  - `uv sync --locked --offline --no-cache --directory apps/api` (exit 0):
+    ```
+    Resolved 36 packages in 0.70ms
+    Checked 33 packages in 4ms
+    ```
+- `uv run --no-sync --no-cache --directory apps/api ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `uv run --no-sync --no-cache --directory apps/api ruff format --check .` (exit 0):
+  ```
+  7 files already formatted
+  ```
+- `uv run --no-sync --no-cache --directory apps/api pytest -v tests/test_env_example.py` (acceptance test, exit 0):
+  ```
+  tests/test_env_example.py::test_every_setting_is_listed PASSED           [100%]
+
+  ============================== 1 passed in 0.20s ==============================
+  ```
+- `uv run --no-sync --no-cache --directory apps/api pytest` (full suite — `test_env_example.py` passed, then hung >48s on `tests/test_health.py` inside the no-network Windows sandbox and was cancelled; needs rerun outside sandbox):
+  ```
+  collected 3 items
+
+  tests\test_env_example.py .                                              [ 33%]
+  tests\test_health.py
+  ```
+- `npm ci --prefix apps/web`: timed out with no output after >55s in the no-network Windows sandbox and was cancelled; needs rerun outside sandbox.
+- `npm run lint --prefix apps/web` (exit 0):
+  ```
+  > web@0.1.0 lint
+  > eslint
+  ```
+- `npm run typecheck --prefix apps/web` (exit 0):
+  ```
+  > web@0.1.0 typecheck
+  > next typegen && tsc --noEmit
+
+  Generating route types...
+  ✓ Types generated successfully
+  ```
+- `npm run build --prefix apps/web` (exit 1 in Windows sandbox after 3 attempts due to transient `EPERM: operation not permitted, mkdir` during Next.js `writeStandaloneDirectory` trace-file copying; compile, TypeScript, and static page generation passed; needs rerun outside sandbox):
+  ```
+  ✓ Compiled successfully in 217ms
+    Running TypeScript ...
+    Finished TypeScript in 1099ms ...
+    Collecting page data using 4 workers ...
+    Generating static pages using 4 workers (0/3) ...
+  ✓ Generating static pages using 4 workers (3/3) in 185ms
+    Finalizing page optimization ...
+  > Build error occurred
+  Error: EPERM: operation not permitted, mkdir 'E:\Portfolio\projetos\01-crosscheck-ai\apps\web\.next\standalone\node_modules\next\dist\server\typescript\rules'
+  ```
+- `grep -ri "project template" --include="*.md" --include="*.tsx" --include="*.toml" --exclude-dir=node_modules --exclude-dir=docs .`: Not run: denied in headless mode (`grep` is not in the session allowlist). Manually inspected every tracked `.md`, `.tsx`, and `.toml` file outside `docs/` (`AGENTS.md`, `CLAUDE.md`, `README.md`, `.github/pull_request_template.md`, `apps/api/pyproject.toml`, `apps/web/app/layout.tsx`, `apps/web/app/page.tsx`): zero occurrences.
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- Partial edits already in the working tree from the earlier interrupted session were checked line by line against items 1–4 of `What to build` and matched the spec with no additional code edits required.
+- Because `npm ci --prefix apps/web` was cancelled mid-run in the no-network sandbox (after `lint`, `typecheck`, and `build` had already run), `apps/web/node_modules` may need a fresh `npm ci` before the reviewer runs `lint`/`typecheck`/`build`.
+- Unstaged changes were left in the working tree as instructed (`git commit` is outside the headless allowlist).
 
 ## Review (reviewer)
