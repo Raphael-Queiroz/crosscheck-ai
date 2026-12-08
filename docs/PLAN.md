@@ -17,7 +17,7 @@ Done when: CI is green on the renamed repository, real provider limits are writt
 | T-002 | Provider keys and real free-tier limits (owner) | R-LLM-01 | no | done | 0 |
 | T-003 | PDF extraction spike on FAA candidates | R-ING-01, R-ING-02 | no | done | 0 |
 | T-004 | Provider smoke test: structured output and embeddings | R-LLM-01, R-LLM-05, R-ANS-01 | no | approved | 1 |
-| T-005 | UI direction brief (owner approves) | R-UI-01..06, R-WID-05 | no | spec-ready | 0 |
+| T-005 | UI direction brief (owner approves) | R-UI-01..06, R-WID-05 | no | ready-for-review | 0 |
 
 ## M1 — Data model, isolation, curation
 
