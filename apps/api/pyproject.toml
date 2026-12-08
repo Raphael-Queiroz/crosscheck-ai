@@ -1,7 +1,7 @@
 [project]
 name = "api"
 version = "0.1.0"
-description = "FastAPI service for the project template"
+description = "FastAPI service for Crosscheck"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.165.1",

@@ -65,6 +65,9 @@ jobs:
       - name: Check types
         run: npm run typecheck
 
+      - name: Build
+        run: npm run build
+
   images:
     name: Publish images
     # Only on main, and only after lint, types and tests pass.

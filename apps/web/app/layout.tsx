@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Project Template",
-  description: "Shows whether the API and the database are up.",
+  title: "Crosscheck",
+  description: "Verifiable customer-service assistants grounded in company documents.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
