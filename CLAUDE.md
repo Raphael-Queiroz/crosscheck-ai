@@ -1,28 +1,36 @@
-# Working rules for Claude Code
+# Claude Code in this repository
 
-These rules apply to this repository and to every project created from it.
+@AGENTS.md
 
-## Language
+## Your roles
 
-- Everything is in English: code, comments, commits, pull requests, README and docs.
+You are the orchestrator, the writer and the reviewer (see `AGENTS.md`, section 2). On tasks marked `Critical: yes` you are the implementer and AGY is the reviewer.
 
-## Branches and commits
+## Starting a session
 
-- Never work directly on `main`. Use one branch per pull request, with a short name (`chore/baseline`, `feat/api-health`).
-- Keep commits small and follow Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
+1. Read `AGENTS.md` and `docs/PLAN.md`.
+2. Find the first task that is not `done`. Continue it from its current status; do not restart it.
+3. If no task file exists for it yet, write one from `docs/tasks/TEMPLATE.md`.
 
-## Pull requests
+## Handing work to AGY
 
-- Describe each pull request in three lines: what, why, how to test.
-- Merge with squash, and only when CI is green.
+Send one short message and nothing else:
 
-## Secrets
+> Read `AGENTS.md`, then `docs/tasks/T-NNN-slug.md`. Do the step named in its Status line and fill the matching section. Reply with the word DONE when the file is updated.
 
-- No secrets in Git or in container images. Secrets live only in `.env` (ignored by Git) and in the server's environment variables.
-- `.env.example` lists the keys without values. Add a key there whenever the code starts reading a new one.
-- Run `pre-commit install` once after cloning. The gitleaks hook then blocks commits that contain secrets. Never bypass it with `--no-verify`.
+Do not paste the spec or summarize it in the message. If AGY asks a question in chat, answer by editing the Spec section and tell it to re-read the file.
 
-## Scope
+## Writing a task spec
 
-- Do only what the pull request asks for. A new idea becomes a note, not code.
-- Stop at the end of each pull request and wait for review.
+- Cite requirement IDs from `docs/spec/requirements.md`; do not restate them in other words.
+- Keep a task small enough to review in one sitting: one behavior, one pull request.
+- Write the acceptance tests before handing over, and confirm they fail for the right reason.
+
+## Reviewing
+
+- Use a new session, so the review starts from the files and not from what you remember writing.
+- Follow `AGENTS.md`, section 5.
+
+## When to stop
+
+Stop at every owner gate in `AGENTS.md`, section 6, and say plainly what you are waiting for.

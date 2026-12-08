@@ -1,0 +1,106 @@
+# Plan — Stage 1 (`v0.1.0`)
+
+This is the status board. The orchestrator updates it at every step of the task loop (`AGENTS.md`, section 3).
+Tasks of a milestone get their task file only when that milestone starts, because earlier milestones produce numbers that later ones need.
+
+**Status values:** `todo` · `spec-ready` · `in-progress` · `ready-for-review` · `changes-requested` · `approved` · `done` · `blocked`
+
+**Columns:** *Crit* = critical task, roles swapped (Claude Code implements, AGY reviews). *Rounds* = rework rounds used, kept so the owner can see where the loop struggles.
+
+## M0 — Preparation
+
+Done when: CI is green on the renamed repository, real provider limits are written down, and the PDF extraction choice is confirmed.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-001 | Repository baseline and identity | R-OPS-03, R-OPS-04 | no | spec-ready | 0 |
+| T-002 | Provider keys and real free-tier limits (owner) | R-LLM-01 | no | spec-ready | 0 |
+| T-003 | PDF extraction spike on FAA candidates | R-ING-01, R-ING-02 | no | spec-ready | 0 |
+| T-004 | Provider smoke test: structured output and embeddings | R-LLM-01, R-LLM-05, R-ANS-01 | no | spec-ready | 0 |
+| T-005 | UI direction brief (owner approves) | R-UI-01..06, R-WID-05 | no | spec-ready | 0 |
+
+## M1 — Data model, isolation, curation
+
+Done when: the isolation tests fail if a policy is removed, and both golden sets are frozen with a curation report.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-010 | Schema, migrations and database roles | R-TEN-01, R-TEN-02 | no | todo | 0 |
+| T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | todo | 0 |
+| T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | todo | 0 |
+| T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | todo | 0 |
+| T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | todo | 0 |
+| T-015 | Golden-set verification script | R-EVL-02 | no | todo | 0 |
+
+T-013 and T-014 run in parallel with T-010 to T-012 and never see system answers. The curator decides the size of each golden set and justifies it in the curation report (coverage of the documents, margin of error, cost per evaluation run).
+
+## M2 — Verifiable core
+
+Done when: the first evaluation table (baseline) exists.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-020 | PDF text extraction and page-bound chunking | R-ING-01, R-ING-02 | no | todo | 0 |
+| T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | todo | 0 |
+| T-022 | Ingestion worker and document states | R-ING-03..05 | no | todo | 0 |
+| T-023 | Hybrid search | R-RET-01..03 | no | todo | 0 |
+| T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | todo | 0 |
+| T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | todo | 0 |
+| T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | todo | 0 |
+| T-027 | Seed command | R-ING-06 | no | todo | 0 |
+| T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
+| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
+
+## M3 — Experience
+
+Done when: every journey works at 360 px and 1440 px.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-030 | Embed page and chat interface | R-WID-05, R-WID-06, R-ANS-07 | no | todo | 0 |
+| T-031 | `widget.js` loader and allowed origins | R-WID-01..04 | no | todo | 0 |
+| T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | todo | 0 |
+| T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | todo | 0 |
+| T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
+| T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
+| T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
+
+## M4 — Protections
+
+Done when: each limit has a test that tries to exceed it, and the provider switch drill is documented.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-040 | Per-visitor and per-IP limits, IP hashing | R-ABU-02, R-ABU-03, R-ABU-08 | yes | todo | 0 |
+| T-041 | Global ceilings and degradation order | R-ABU-04..06 | yes | todo | 0 |
+| T-042 | Block log and daily counts | R-ABU-07 | no | todo | 0 |
+| T-043 | Cleanup of trials and message retention | R-SBX-05 | no | todo | 0 |
+| T-044 | Safe rendering of model output | R-ABU-10 | no | todo | 0 |
+| T-045 | Provider switch drill: pin to paid and back | R-LLM-04 | no | todo | 0 |
+
+## M5 — Live
+
+Done when: the release checklist in `requirements.md` (OPS, DOC) is closed. Every task here is behind an owner gate.
+
+| Task | Title | Requirements | Crit | Status | Rounds |
+|---|---|---|---|---|---|
+| T-050 | Production compose: memory limits, volumes, only `web` published | R-OPS-01 | no | todo | 0 |
+| T-051 | Server, DNS, Cloudflare, Caddy (owner) | R-OPS-05 | no | todo | 0 |
+| T-052 | Backup with restore test, uptime monitor (owner) | R-OPS-05 | no | todo | 0 |
+| T-053 | Final evaluation with the chain pinned, table published | R-EVL-03..07 | no | todo | 0 |
+| T-054 | README and "Security and abuse protection" section | R-DOC-01, R-DOC-02 | no | todo | 0 |
+| T-055 | Release `v0.1.0` | R-DOC-03 | no | todo | 0 |
+
+## M6 — Presentation package
+
+| Task | Title | Crit | Status | Rounds |
+|---|---|---|---|---|
+| T-060 | Screenshots (desktop, mobile) and teaching diagram | no | todo | 0 |
+| T-061 | GIF: question, cited answer, refusal, PDF trial | no | todo | 0 |
+| T-062 | 60–90 s video (owner) | no | todo | 0 |
+| T-063 | Case study text, English and Portuguese | no | todo | 0 |
+| T-064 | Hours per milestone and proposal paragraph (owner) | no | todo | 0 |
+
+## Milestone summaries
+
+The orchestrator writes one short summary here when a milestone closes: what was delivered, numbers measured, rework rounds, open risks. Then it stops for the owner.
