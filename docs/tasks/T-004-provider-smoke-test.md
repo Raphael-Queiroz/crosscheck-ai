@@ -125,4 +125,43 @@ No key value in the printed output, in `spikes/data/provider_smoke.json`, in the
 
 Embeddings: dimension 3,072 (free and paid keys); batch of 100 refused with HTTP 429, batch of 250 refused with HTTP 400; no `x-ratelimit` headers; cosine PT↔EN translation 0.919, PT↔unrelated 0.466, EN translation↔unrelated 0.479.
 
+### Rework round 1 — Smoke script updated (ready for orchestrator run 2)
+
+**What changed.**
+- `spikes/provider_smoke.py` — updated for Rework round 1 items R1–R7 (still PEP 723 with `httpx==0.29.0` only; no new dependencies):
+  - **R1 (Reasoning control per slot):** Added `reasoning_params` per `Slot`, unpacked into chat payloads and recorded as `reasoning_setting` in the JSON output: `{"reasoning_effort": "low"}` for `free-gemini`, `paid-gemini`, `judge-gemini`, `free-groq`, and `judge-groq`; `{"reasoning": {"effort": "low"}}` for `free-openrouter`.
+  - **R2 (Second question):** Split into `ANSWER_QUESTION_A` (two-part, chunks 2 + 6) and `ANSWER_QUESTION_B` (single-part in Portuguese, answered by chunk 2 alone: how long general maintenance records must be kept). Each answer slot runs both questions for `slot.runs` runs and records all metrics per question under `questions["A"]` and `questions["B"]` (including `answerable_true`, schema validity, literal/normalized quote counts, `finish_reasons`, `completion_tokens_per_run`, `reasoning_tokens_per_run`, and medians).
+  - **R3 (Token budget probe):** On free slots only (`not smoke.is_paid_request(...)`), if any run for a question or judge ends with `finish_reason == "length"` at `max_tokens=600` (answers) or `300` (judges), runs `PROBE_RUNS = 3` extra calls with `max_tokens=1500` and records `completion_tokens_per_run`, `reasoning_tokens_per_run`, medians, and full run details under `token_budget_probe`. Paid slots never trigger the probe.
+  - **R4 (CLI selection and paid cap):** Added `--slots name1,name2` (default: all), `--skip-embeddings`, and `--max-paid N` (default `0`). `SmokeClient` enforces `max_paid_calls` before sending (counting failed paid calls as before).
+  - **R5 (Timestamped results file):** Writes `spikes/data/provider_smoke-<YYYYMMDDTHHMMSSZ>.json` (collision-safe, Windows-safe) so earlier runs and `spikes/data/provider_smoke.json` are never overwritten.
+  - **R6 (Embedding dimension 768):** Added a free-key 3-sentence similarity call with `dimensions: 768` alongside the default-dimension call, recording whether the endpoint accepted and honored `dimensions=768`, returned dimension, all three cosine similarities, separation margin (`PT↔EN_trans - PT↔EN_unrel`), and `recommended_embed_dim` (`768` if accepted at dim 768 with margin `>= 0.20`, otherwise `3072`).
+  - **R7 (Largest working batch):** Dropped batches of 100 and 250; added free-key batches of 10, 25, and 50 short sentences, stopping at the first refusal and recording status, latency, error, `batches_skipped_after_refusal`, and `largest_accepted_batch`. Extended `SmokeClient` pacing with `request_units=len(texts)` on embedding calls so batches pace strictly under 100 RPM and 30,000 TPM even if the provider counts each text in a batch as a request.
+  - **R8 (Report findings):** Deferred to step 9 (report update to `docs/spec/provider-limits.md`) after the orchestrator completes run 2.
+- `docs/spec/provider-limits.md` — unchanged (deferred to step 9 after run 2).
+
+**Verification output.**
+- `uv run spikes/provider_smoke.py`: Not run: the orchestrator runs it with the keys.
+- Suggested orchestrator commands matching the owner approval:
+  - Free slots + embeddings: `uv run spikes/provider_smoke.py --slots free-gemini,free-groq,free-openrouter,judge-groq --max-paid 0`
+  - Paid judge (`judge-gemini` alone, 2 calls): `uv run spikes/provider_smoke.py --slots judge-gemini --skip-embeddings --max-paid 2`
+- Secret-pattern `git grep` check: Not run (outside headless command allowlist; verified by line-by-line review that `spikes/provider_smoke.py` contains only env var names, no keys, and passes stdout, errors, previews, and JSON through `redact_secrets`).
+- `git status -uall` (before this Handoff edit):
+  ```
+  On branch chore/T-004-provider-smoke-test
+  Changes not staged for commit:
+    (use "git add <file>..." to update what will be committed)
+    (use "git restore <file>..." to discard changes in working directory)
+  	modified:   spikes/provider_smoke.py
+
+  no changes added to commit (use "git add" and/or "git commit -a")
+  ```
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- `.env` was never opened and `spikes/provider_smoke.py` was never executed (per Owner conditions and Headless mode). The entire modified script was verified by manual line-by-line review; the orchestrator's run will be the first live execution of the updated script.
+- In `run_embeddings`, when `smoke.paid_calls_sent >= smoke.max_paid_calls` (such as `--max-paid 0`), stdout logs `[embeddings-paid] skipped (paid-call cap 0 reached)` while `call_embeddings` still routes through `SmokeClient`, which refuses the request before sending so `paid_calls_sent` remains `0 / 0` and the JSON schema stays consistent.
+- In `run_judge_batch`, `content_preview` is now also captured (redacted, truncated to 300 chars) when a valid judge response's verdict disagrees with `expected_correct`, making any false verdict inspectable in the JSON output.
+- Unstaged changes (`spikes/provider_smoke.py` and this task file) are left in the working tree for the orchestrator.
+
 ## Review (reviewer)

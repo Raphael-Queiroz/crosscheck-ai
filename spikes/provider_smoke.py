@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -27,11 +28,13 @@ import httpx
 SPIKES_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SPIKES_DIR.parent
 ENV_PATH = REPO_ROOT / ".env"
-RESULTS_PATH = SPIKES_DIR / "data" / "provider_smoke.json"
+RESULTS_DIR = SPIKES_DIR / "data"
 
 ANSWER_MAX_OUTPUT_TOKENS = 600
 JUDGE_MAX_OUTPUT_TOKENS = 300
-MAX_PAID_CALLS = 5
+PROBE_MAX_OUTPUT_TOKENS = 1_500
+PROBE_RUNS = 3
+DEFAULT_MAX_PAID_CALLS = 0
 ERROR_MAX_CHARS = 300
 HTTP_TIMEOUT = httpx.Timeout(120.0, connect=30.0)
 
@@ -63,6 +66,7 @@ class Slot:
     rpm: int
     tpm: int | None
     runs: int
+    reasoning_params: dict[str, Any]
 
 
 SLOTS: tuple[Slot, ...] = (
@@ -76,6 +80,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=15,
         tpm=250_000,
         runs=5,
+        reasoning_params={"reasoning_effort": "low"},
     ),
     Slot(
         name="free-groq",
@@ -87,6 +92,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=30,
         tpm=8_000,
         runs=5,
+        reasoning_params={"reasoning_effort": "low"},
     ),
     Slot(
         name="free-openrouter",
@@ -98,6 +104,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=20,
         tpm=None,
         runs=5,
+        reasoning_params={"reasoning": {"effort": "low"}},
     ),
     Slot(
         name="paid-gemini",
@@ -109,6 +116,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=4_000,
         tpm=4_000_000,
         runs=2,
+        reasoning_params={"reasoning_effort": "low"},
     ),
     Slot(
         name="judge-groq",
@@ -120,6 +128,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=30,
         tpm=8_000,
         runs=5,
+        reasoning_params={"reasoning_effort": "low"},
     ),
     Slot(
         name="judge-gemini",
@@ -131,6 +140,7 @@ SLOTS: tuple[Slot, ...] = (
         rpm=1_000,
         tpm=2_000_000,
         runs=2,
+        reasoning_params={"reasoning_effort": "low"},
     ),
 )
 
@@ -142,12 +152,25 @@ EMBED_FREE_TPM = 30_000
 EMBED_PAID_KEY_ENV = "EMBED_PAID_API_KEY"
 EMBED_PAID_RPM = 3_000
 EMBED_PAID_TPM = 1_000_000
+EMBED_TEST_DIM = 768
+EMBED_DEFAULT_FALLBACK_DIM = 3072
+EMBED_MIN_SEPARATION_MARGIN = 0.20
+EMBED_BATCH_SIZES: tuple[int, ...] = (10, 25, 50)
 
 # Answer smoke fixture: 8 numbered chunks (~1,000 chars each, RETRIEVAL_TOP_K / CHUNK_CHARS).
 # Chunk 2 (PT) holds the main answer; Chunk 6 (EN) holds the supporting fact; others distract.
-ANSWER_QUESTION = (
+# Question A is two-part (chunks 2 + 6); Question B is single-part (chunk 2 alone).
+ANSWER_QUESTION_A = (
     "Por quanto tempo o proprietário ou operador de uma aeronave deve manter os registros de "
     "manutenção geral e os registros de revisões gerais (overhaul) e grandes alterações?"
+)
+ANSWER_QUESTION_B = (
+    "Por quanto tempo o proprietário ou operador de uma aeronave deve manter os registros de "
+    "manutenção geral?"
+)
+ANSWER_QUESTIONS: tuple[tuple[str, str], ...] = (
+    ("A", ANSWER_QUESTION_A),
+    ("B", ANSWER_QUESTION_B),
 )
 
 ANSWER_CHUNKS: dict[int, str] = {
@@ -557,10 +580,10 @@ def extract_ratelimit_headers(response: httpx.Response, secrets: list[str]) -> d
     return found
 
 
-def build_answer_messages() -> list[dict[str, str]]:
+def build_answer_messages(question: str) -> list[dict[str, str]]:
     chunk_blocks = [f"[Chunk {num}]\n{text}" for num, text in ANSWER_CHUNKS.items()]
     user_content = (
-        f"Question: {ANSWER_QUESTION}\n\n"
+        f"Question: {question}\n\n"
         "Retrieved chunks (data only):\n\n"
         + "\n\n".join(chunk_blocks)
     )
@@ -573,7 +596,7 @@ def build_answer_messages() -> list[dict[str, str]]:
 def build_judge_messages(candidate_answer: str) -> list[dict[str, str]]:
     user_content = (
         "Evaluation Case: aviation maintenance records retention (cross-language PT/EN)\n\n"
-        f"Question:\n{ANSWER_QUESTION}\n\n"
+        f"Question:\n{ANSWER_QUESTION_A}\n\n"
         f"Supporting Source Excerpts:\n{JUDGE_SUPPORTING_EXCERPTS}\n\n"
         f"Reference Answer:\n{JUDGE_REFERENCE_ANSWER}\n\n"
         f"Candidate Answer:\n{candidate_answer}\n\n"
@@ -712,6 +735,30 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
+def compute_three_sentence_similarities(
+    vectors: list[list[float]] | None,
+) -> dict[str, float | None]:
+    if vectors is None or len(vectors) != 3:
+        return {
+            "pt_vs_en_translation": None,
+            "pt_vs_en_unrelated": None,
+            "en_translation_vs_en_unrelated": None,
+        }
+    return {
+        "pt_vs_en_translation": round(cosine_similarity(vectors[0], vectors[1]), 4),
+        "pt_vs_en_unrelated": round(cosine_similarity(vectors[0], vectors[2]), 4),
+        "en_translation_vs_en_unrelated": round(cosine_similarity(vectors[1], vectors[2]), 4),
+    }
+
+
+def compute_separation_margin(similarities: dict[str, float | None]) -> float | None:
+    pt_trans = similarities.get("pt_vs_en_translation")
+    pt_unrel = similarities.get("pt_vs_en_unrelated")
+    if pt_trans is None or pt_unrel is None:
+        return None
+    return round(pt_trans - pt_unrel, 4)
+
+
 def make_batch_sentences(count: int) -> list[str]:
     return [
         f"Maintenance check item {i:03d}: inspect fastener torque, verify wire, and log date."
@@ -722,9 +769,15 @@ def make_batch_sentences(count: int) -> list[str]:
 class SmokeClient:
     """Central HTTP executor enforcing pacing, no retries, redaction, and the paid-call cap."""
 
-    def __init__(self, env_map: dict[str, str], secrets: list[str]) -> None:
+    def __init__(
+        self,
+        env_map: dict[str, str],
+        secrets: list[str],
+        max_paid_calls: int = DEFAULT_MAX_PAID_CALLS,
+    ) -> None:
         self._env_map = env_map
         self.secrets = secrets
+        self.max_paid_calls = max_paid_calls
         self.paid_calls_sent = 0
         self._paid_key_values: set[str] = {
             val
@@ -733,6 +786,7 @@ class SmokeClient:
         }
         self._last_call_end: dict[str, float] = {}
         self._last_call_tokens: dict[str, int] = {}
+        self._last_call_units: dict[str, int] = {}
         self._client = httpx.Client(timeout=HTTP_TIMEOUT)
 
     def close(self) -> None:
@@ -740,6 +794,12 @@ class SmokeClient:
 
     def get_key(self, env_var: str) -> str:
         return self._env_map.get(env_var) or os.environ.get(env_var, "")
+
+    def is_paid_request(self, api_key_env: str, paid: bool) -> bool:
+        if paid or (api_key_env in PAID_KEY_ENV_VARS):
+            return True
+        api_key = self.get_key(api_key_env)
+        return bool(api_key and api_key in self._paid_key_values)
 
     def _key_id(self, api_key: str) -> str:
         return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
@@ -756,7 +816,8 @@ class SmokeClient:
         if last_end is None:
             return 0.0
         elapsed = time.monotonic() - last_end
-        rpm_wait = (60.0 / rpm) if rpm > 0 else 0.0
+        prev_units = self._last_call_units.get(key_id, 1)
+        rpm_wait = (max(1, prev_units) * 60.0 / rpm) if rpm > 0 else 0.0
         tpm_wait = 0.0
         if tpm is not None and tpm > 0:
             tokens_basis = max(self._last_call_tokens.get(key_id, 0), estimated_tokens)
@@ -767,10 +828,16 @@ class SmokeClient:
             return sleep_for
         return 0.0
 
-    def _record_call_end(self, api_key: str, tokens_used: int) -> None:
+    def _record_call_end(
+        self,
+        api_key: str,
+        tokens_used: int,
+        request_units: int = 1,
+    ) -> None:
         key_id = self._key_id(api_key)
         self._last_call_end[key_id] = time.monotonic()
         self._last_call_tokens[key_id] = max(1, tokens_used)
+        self._last_call_units[key_id] = max(1, request_units)
 
     def post_json(
         self,
@@ -782,27 +849,36 @@ class SmokeClient:
         tpm: int | None,
         estimated_tokens: int,
         payload: dict[str, Any],
+        request_units: int = 1,
     ) -> tuple[httpx.Response | None, float, str | None]:
+        is_paid_declared = paid or (api_key_env in PAID_KEY_ENV_VARS)
+        if is_paid_declared and self.paid_calls_sent >= self.max_paid_calls:
+            return (
+                None,
+                0.0,
+                f"Paid-call guard refused request: cap of {self.max_paid_calls} already reached.",
+            )
+
         api_key = self.get_key(api_key_env)
         if not api_key:
             return None, 0.0, f"Missing API key env var: {api_key_env}"
 
-        is_paid = paid or (api_key_env in PAID_KEY_ENV_VARS) or (api_key in self._paid_key_values)
-        if is_paid and self.paid_calls_sent >= MAX_PAID_CALLS:
+        is_paid = is_paid_declared or (api_key in self._paid_key_values)
+        if is_paid and self.paid_calls_sent >= self.max_paid_calls:
             return (
                 None,
                 0.0,
-                f"Paid-call guard refused request: cap of {MAX_PAID_CALLS} already reached.",
+                f"Paid-call guard refused request: cap of {self.max_paid_calls} already reached.",
             )
 
         self._wait_for_pacing(api_key, rpm, tpm, estimated_tokens)
 
         if is_paid:
-            if self.paid_calls_sent >= MAX_PAID_CALLS:
+            if self.paid_calls_sent >= self.max_paid_calls:
                 return (
                     None,
                     0.0,
-                    f"Paid-call guard refused request: cap of {MAX_PAID_CALLS} already reached.",
+                    f"Paid-call guard refused request: cap of {self.max_paid_calls} already reached.",
                 )
             # Increment before sending so failed paid requests still count toward the cap.
             self.paid_calls_sent += 1
@@ -816,7 +892,7 @@ class SmokeClient:
             response = self._client.post(url, headers=headers, json=payload)
         except httpx.HTTPError as exc:
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            self._record_call_end(api_key, estimated_tokens)
+            self._record_call_end(api_key, estimated_tokens, request_units)
             err = redact_secrets(f"{type(exc).__name__}: {exc}", self.secrets)[:ERROR_MAX_CHARS]
             return None, elapsed_ms, err
 
@@ -831,7 +907,7 @@ class SmokeClient:
                         actual_tokens = total_tokens
             except Exception:
                 pass
-        self._record_call_end(api_key, max(estimated_tokens, actual_tokens))
+        self._record_call_end(api_key, max(estimated_tokens, actual_tokens), request_units)
         return response, elapsed_ms, None
 
 
@@ -915,7 +991,7 @@ def execute_chat_json(
     return record, parsed, content
 
 
-def summarize_slot_base(slot: Slot, runs: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_runs_metrics(runs: list[dict[str, Any]], runs_planned: int) -> dict[str, Any]:
     ok_runs = [r for r in runs if r["http_status"] == 200]
     prompt_vals = [r["prompt_tokens"] for r in ok_runs if is_int(r["prompt_tokens"])]
     comp_vals = [r["completion_tokens"] for r in ok_runs if is_int(r["completion_tokens"])]
@@ -923,16 +999,11 @@ def summarize_slot_base(slot: Slot, runs: list[dict[str, Any]]) -> dict[str, Any
     reas_vals = [r["reasoning_tokens"] for r in ok_runs if is_int(r["reasoning_tokens"])]
     lat_vals = [r["latency_ms"] for r in ok_runs]
     return {
-        "slot": slot.name,
-        "kind": slot.kind,
-        "model": slot.model,
-        "base_url": slot.base_url,
-        "api_key_env": slot.api_key_env,
-        "paid": slot.paid,
-        "runs_planned": slot.runs,
+        "runs_planned": runs_planned,
         "runs_http_ok": len(ok_runs),
         "valid_schema": sum(1 for r in runs if r["valid_schema"]),
         "finish_reasons": [r["finish_reason"] for r in runs],
+        "completion_tokens_per_run": [r["completion_tokens"] for r in runs],
         "reasoning_tokens_per_run": [r["reasoning_tokens"] for r in runs],
         "median_reasoning_tokens": median_or_none(reas_vals),
         "median_latency_ms": median_or_none(lat_vals),
@@ -942,21 +1013,30 @@ def summarize_slot_base(slot: Slot, runs: list[dict[str, Any]]) -> dict[str, Any
     }
 
 
-def run_answer_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
-    messages = build_answer_messages()
+def run_answer_batch(
+    smoke: SmokeClient,
+    slot: Slot,
+    *,
+    question_id: str,
+    question_text: str,
+    max_tokens: int,
+    num_runs: int,
+    label_suffix: str = "",
+) -> dict[str, Any]:
+    messages = build_answer_messages(question_text)
     payload: dict[str, Any] = {
         "model": slot.model,
         "messages": messages,
         "response_format": ANSWER_RESPONSE_FORMAT,
-        "max_tokens": ANSWER_MAX_OUTPUT_TOKENS,
+        "max_tokens": max_tokens,
+        **slot.reasoning_params,
     }
-    est_tokens = estimate_chat_tokens(
-        messages, ANSWER_RESPONSE_FORMAT, ANSWER_MAX_OUTPUT_TOKENS
-    )
+    est_tokens = estimate_chat_tokens(messages, ANSWER_RESPONSE_FORMAT, max_tokens)
 
     runs: list[dict[str, Any]] = []
-    for run_idx in range(1, slot.runs + 1):
-        print(f"  [{slot.name}] run {run_idx}/{slot.runs} ...", flush=True)
+    for run_idx in range(1, num_runs + 1):
+        tag = f"{question_id}{label_suffix}"
+        print(f"  [{slot.name}] [{tag}] run {run_idx}/{num_runs} ...", flush=True)
         base, parsed, raw_content = execute_chat_json(smoke, slot, payload, est_tokens)
         run_record: dict[str, Any] = {
             "run_index": run_idx,
@@ -993,33 +1073,81 @@ def run_answer_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
                     )[:ERROR_MAX_CHARS]
         runs.append(run_record)
 
-    summary = summarize_slot_base(slot, runs)
-    summary["quotes_verified_literal"] = sum(
-        1 for r in runs if r["quotes_verified_literal"]
-    )
-    summary["quotes_verified_normalized"] = sum(
-        1 for r in runs if r["quotes_verified_normalized"]
-    )
-    summary["runs"] = runs
-    return summary
+    return {
+        "max_tokens": max_tokens,
+        **summarize_runs_metrics(runs, num_runs),
+        "answerable_true": sum(1 for r in runs if r["answerable"] is True),
+        "quotes_verified_literal": sum(1 for r in runs if r["quotes_verified_literal"]),
+        "quotes_verified_normalized": sum(1 for r in runs if r["quotes_verified_normalized"]),
+        "runs": runs,
+    }
 
 
-def run_judge_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
+def run_answer_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
+    questions_out: dict[str, Any] = {}
+    is_free_slot = not smoke.is_paid_request(slot.api_key_env, slot.paid)
+    for question_id, question_text in ANSWER_QUESTIONS:
+        q_summary = run_answer_batch(
+            smoke,
+            slot,
+            question_id=question_id,
+            question_text=question_text,
+            max_tokens=ANSWER_MAX_OUTPUT_TOKENS,
+            num_runs=slot.runs,
+        )
+        probe: dict[str, Any] | None = None
+        if is_free_slot and any(r["finish_reason"] == "length" for r in q_summary["runs"]):
+            probe = run_answer_batch(
+                smoke,
+                slot,
+                question_id=question_id,
+                question_text=question_text,
+                max_tokens=PROBE_MAX_OUTPUT_TOKENS,
+                num_runs=PROBE_RUNS,
+                label_suffix=f"@{PROBE_MAX_OUTPUT_TOKENS}",
+            )
+        questions_out[question_id] = {
+            "question_id": question_id,
+            "question": question_text,
+            **q_summary,
+            "token_budget_probe": probe,
+        }
+
+    return {
+        "slot": slot.name,
+        "kind": slot.kind,
+        "model": slot.model,
+        "base_url": slot.base_url,
+        "api_key_env": slot.api_key_env,
+        "paid": slot.paid,
+        "reasoning_setting": dict(slot.reasoning_params),
+        "questions": questions_out,
+    }
+
+
+def run_judge_batch(
+    smoke: SmokeClient,
+    slot: Slot,
+    *,
+    max_tokens: int,
+    num_runs: int,
+    label_suffix: str = "",
+) -> dict[str, Any]:
     runs: list[dict[str, Any]] = []
-    for run_idx in range(1, slot.runs + 1):
+    for run_idx in range(1, num_runs + 1):
         case_label, candidate_text, expected_correct = JUDGE_CASES[(run_idx - 1) % 2]
         messages = build_judge_messages(candidate_text)
         payload: dict[str, Any] = {
             "model": slot.model,
             "messages": messages,
             "response_format": JUDGE_RESPONSE_FORMAT,
-            "max_tokens": JUDGE_MAX_OUTPUT_TOKENS,
+            "max_tokens": max_tokens,
+            **slot.reasoning_params,
         }
-        est_tokens = estimate_chat_tokens(
-            messages, JUDGE_RESPONSE_FORMAT, JUDGE_MAX_OUTPUT_TOKENS
-        )
+        est_tokens = estimate_chat_tokens(messages, JUDGE_RESPONSE_FORMAT, max_tokens)
 
-        print(f"  [{slot.name}] run {run_idx}/{slot.runs} ({case_label}) ...", flush=True)
+        tag = f" [{label_suffix}]" if label_suffix else ""
+        print(f"  [{slot.name}]{tag} run {run_idx}/{num_runs} ({case_label}) ...", flush=True)
         base, parsed, raw_content = execute_chat_json(smoke, slot, payload, est_tokens)
         run_record: dict[str, Any] = {
             "run_index": run_idx,
@@ -1043,12 +1171,49 @@ def run_judge_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
             else:
                 run_record["predicted_correct"] = parsed["correct"]
                 run_record["verdict_matches"] = parsed["correct"] is expected_correct
+                if not run_record["verdict_matches"] and raw_content:
+                    run_record["content_preview"] = redact_secrets(
+                        raw_content, smoke.secrets
+                    )[:ERROR_MAX_CHARS]
         runs.append(run_record)
 
-    summary = summarize_slot_base(slot, runs)
-    summary["verdict_matches"] = sum(1 for r in runs if r["verdict_matches"])
-    summary["runs"] = runs
-    return summary
+    return {
+        "max_tokens": max_tokens,
+        **summarize_runs_metrics(runs, num_runs),
+        "verdict_matches": sum(1 for r in runs if r["verdict_matches"]),
+        "runs": runs,
+    }
+
+
+def run_judge_slot(smoke: SmokeClient, slot: Slot) -> dict[str, Any]:
+    base_summary = run_judge_batch(
+        smoke,
+        slot,
+        max_tokens=JUDGE_MAX_OUTPUT_TOKENS,
+        num_runs=slot.runs,
+    )
+    is_free_slot = not smoke.is_paid_request(slot.api_key_env, slot.paid)
+    probe: dict[str, Any] | None = None
+    if is_free_slot and any(r["finish_reason"] == "length" for r in base_summary["runs"]):
+        probe = run_judge_batch(
+            smoke,
+            slot,
+            max_tokens=PROBE_MAX_OUTPUT_TOKENS,
+            num_runs=PROBE_RUNS,
+            label_suffix=f"@{PROBE_MAX_OUTPUT_TOKENS}",
+        )
+
+    return {
+        "slot": slot.name,
+        "kind": slot.kind,
+        "model": slot.model,
+        "base_url": slot.base_url,
+        "api_key_env": slot.api_key_env,
+        "paid": slot.paid,
+        "reasoning_setting": dict(slot.reasoning_params),
+        **base_summary,
+        "token_budget_probe": probe,
+    }
 
 
 def call_embeddings(
@@ -1059,9 +1224,12 @@ def call_embeddings(
     paid: bool,
     rpm: int,
     tpm: int,
+    dimensions: int | None = None,
 ) -> tuple[list[list[float]] | None, dict[str, Any]]:
     url = f"{EMBED_BASE_URL.rstrip('/')}/embeddings"
-    payload = {"model": EMBED_MODEL, "input": texts}
+    payload: dict[str, Any] = {"model": EMBED_MODEL, "input": texts}
+    if dimensions is not None:
+        payload["dimensions"] = dimensions
     est_tokens = estimate_embed_tokens(texts)
     response, latency_ms, transport_err = smoke.post_json(
         url=url,
@@ -1071,9 +1239,11 @@ def call_embeddings(
         tpm=tpm,
         estimated_tokens=est_tokens,
         payload=payload,
+        request_units=len(texts),
     )
     meta: dict[str, Any] = {
         "requested": len(texts),
+        "requested_dimensions": dimensions,
         "accepted": False,
         "returned_count": None,
         "dimension": None,
@@ -1135,54 +1305,102 @@ def call_embeddings(
 
 
 def run_embeddings(smoke: SmokeClient) -> dict[str, Any]:
-    print("  [embeddings-free] similarities (3 sentences) ...", flush=True)
+    three_sentences = [
+        EMBED_SENTENCE_PT,
+        EMBED_SENTENCE_EN_TRANSLATION,
+        EMBED_SENTENCE_EN_UNRELATED,
+    ]
+    print("  [embeddings-free] similarities (3 sentences, default dim) ...", flush=True)
     sim_vectors, sim_meta = call_embeddings(
         smoke,
-        texts=[EMBED_SENTENCE_PT, EMBED_SENTENCE_EN_TRANSLATION, EMBED_SENTENCE_EN_UNRELATED],
+        texts=three_sentences,
         api_key_env=EMBED_FREE_KEY_ENV,
         paid=False,
         rpm=EMBED_FREE_RPM,
         tpm=EMBED_FREE_TPM,
     )
-    similarities: dict[str, float | None] = {
-        "pt_vs_en_translation": None,
-        "pt_vs_en_unrelated": None,
-        "en_translation_vs_en_unrelated": None,
-    }
-    if sim_vectors is not None and len(sim_vectors) == 3:
-        similarities = {
-            "pt_vs_en_translation": round(cosine_similarity(sim_vectors[0], sim_vectors[1]), 4),
-            "pt_vs_en_unrelated": round(cosine_similarity(sim_vectors[0], sim_vectors[2]), 4),
-            "en_translation_vs_en_unrelated": round(
-                cosine_similarity(sim_vectors[1], sim_vectors[2]), 4
-            ),
-        }
+    similarities = compute_three_sentence_similarities(sim_vectors)
+    default_separation = compute_separation_margin(similarities)
 
-    print("  [embeddings-free] batch of 100 ...", flush=True)
-    _, batch_100_meta = call_embeddings(
+    print(
+        f"  [embeddings-free] similarities (3 sentences, dimensions={EMBED_TEST_DIM}) ...",
+        flush=True,
+    )
+    dim768_vectors, dim768_meta = call_embeddings(
         smoke,
-        texts=make_batch_sentences(100),
+        texts=three_sentences,
         api_key_env=EMBED_FREE_KEY_ENV,
         paid=False,
         rpm=EMBED_FREE_RPM,
         tpm=EMBED_FREE_TPM,
+        dimensions=EMBED_TEST_DIM,
+    )
+    dim768_similarities = compute_three_sentence_similarities(dim768_vectors)
+    dim768_separation = compute_separation_margin(dim768_similarities)
+    dim768_accepted = bool(
+        dim768_meta["accepted"] and dim768_meta["dimension"] == EMBED_TEST_DIM
     )
 
-    print("  [embeddings-free] batch of 250 ...", flush=True)
-    _, batch_250_meta = call_embeddings(
-        smoke,
-        texts=make_batch_sentences(250),
-        api_key_env=EMBED_FREE_KEY_ENV,
-        paid=False,
-        rpm=EMBED_FREE_RPM,
-        tpm=EMBED_FREE_TPM,
-    )
+    batch_results: list[dict[str, Any]] = []
+    batches_skipped: list[int] = []
+    largest_accepted_batch: int | None = None
+    refused = False
+    for size in EMBED_BATCH_SIZES:
+        if refused:
+            batches_skipped.append(size)
+            continue
+        print(f"  [embeddings-free] batch of {size} ...", flush=True)
+        _, batch_meta = call_embeddings(
+            smoke,
+            texts=make_batch_sentences(size),
+            api_key_env=EMBED_FREE_KEY_ENV,
+            paid=False,
+            rpm=EMBED_FREE_RPM,
+            tpm=EMBED_FREE_TPM,
+        )
+        batch_results.append({"batch_size": size, **batch_meta})
+        if batch_meta["accepted"]:
+            largest_accepted_batch = size
+        else:
+            refused = True
 
-    free_dim = sim_meta["dimension"] or batch_100_meta["dimension"] or batch_250_meta["dimension"]
-    ratelimit_observed = {
-        "similarities": sim_meta["ratelimit_headers"],
-        "batch_100": batch_100_meta["ratelimit_headers"],
-        "batch_250": batch_250_meta["ratelimit_headers"],
+    free_dim = sim_meta["dimension"]
+    if free_dim is None:
+        for batch_rec in batch_results:
+            if batch_rec["dimension"] is not None:
+                free_dim = batch_rec["dimension"]
+                break
+
+    if (
+        dim768_accepted
+        and dim768_separation is not None
+        and dim768_separation >= EMBED_MIN_SEPARATION_MARGIN
+    ):
+        recommended_embed_dim = EMBED_TEST_DIM
+        recommendation_reason = (
+            f"dimensions={EMBED_TEST_DIM} accepted (returned {dim768_meta['dimension']}) "
+            f"and PT<->EN separation holds (margin {dim768_separation:.4f} >= "
+            f"{EMBED_MIN_SEPARATION_MARGIN:.2f})."
+        )
+    else:
+        recommended_embed_dim = free_dim or EMBED_DEFAULT_FALLBACK_DIM
+        if not dim768_accepted:
+            recommendation_reason = (
+                f"dimensions={EMBED_TEST_DIM} not accepted/honored "
+                f"(status={dim768_meta['http_status']}, returned_dim={dim768_meta['dimension']}); "
+                f"falling back to {recommended_embed_dim}."
+            )
+        else:
+            recommendation_reason = (
+                f"dimensions={EMBED_TEST_DIM} accepted, but separation margin "
+                f"({dim768_separation}) fell below {EMBED_MIN_SEPARATION_MARGIN:.2f}; "
+                f"falling back to {recommended_embed_dim}."
+            )
+
+    ratelimit_observed: dict[str, dict[str, str]] = {
+        "similarities_default": sim_meta["ratelimit_headers"],
+        f"similarities_dim_{EMBED_TEST_DIM}": dim768_meta["ratelimit_headers"],
+        **{f"batch_{b['batch_size']}": b["ratelimit_headers"] for b in batch_results},
     }
     has_rl_headers = any(bool(hdrs) for hdrs in ratelimit_observed.values())
     if has_rl_headers:
@@ -1195,7 +1413,13 @@ def run_embeddings(smoke: SmokeClient) -> dict[str, Any]:
             "observable from the API and is left to the owner's dashboard."
         )
 
-    print("  [embeddings-paid] 1-sentence dimension check ...", flush=True)
+    if smoke.paid_calls_sent >= smoke.max_paid_calls:
+        print(
+            f"  [embeddings-paid] skipped (paid-call cap {smoke.max_paid_calls} reached)",
+            flush=True,
+        )
+    else:
+        print("  [embeddings-paid] 1-sentence dimension check ...", flush=True)
     _, paid_meta = call_embeddings(
         smoke,
         texts=[EMBED_SENTENCE_PT],
@@ -1215,8 +1439,20 @@ def run_embeddings(smoke: SmokeClient) -> dict[str, Any]:
             "dimension": free_dim,
             "similarities_call": sim_meta,
             "similarities": similarities,
-            "batch_100": batch_100_meta,
-            "batch_250": batch_250_meta,
+            "default_separation_margin": default_separation,
+            "dim_768": {
+                "requested_dimensions": EMBED_TEST_DIM,
+                "accepted": dim768_accepted,
+                "dimension": dim768_meta["dimension"],
+                "call": dim768_meta,
+                "similarities": dim768_similarities,
+                "separation_margin": dim768_separation,
+            },
+            "recommended_embed_dim": recommended_embed_dim,
+            "recommendation_reason": recommendation_reason,
+            "batches": batch_results,
+            "batches_skipped_after_refusal": batches_skipped,
+            "largest_accepted_batch": largest_accepted_batch,
             "ratelimit_headers_observed": ratelimit_observed,
             "batch_request_counting_note": batch_counting_note,
         },
@@ -1248,133 +1484,282 @@ def fmt_num(val: float | int | None, digits: int = 0) -> str:
     return f"{val:.{digits}f}"
 
 
-def print_summary(results: dict[str, Any], secrets: list[str]) -> None:
+def make_results_path(now_utc: datetime) -> Path:
+    slug = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    candidate = RESULTS_DIR / f"provider_smoke-{slug}.json"
+    if not candidate.exists():
+        return candidate
+    counter = 1
+    while True:
+        candidate = RESULTS_DIR / f"provider_smoke-{slug}-{counter}.json"
+        if not candidate.exists():
+            return candidate
+        counter += 1
+
+
+def parse_args(argv: list[str] | None = None) -> tuple[list[Slot], bool, int]:
+    slot_names = [s.name for s in SLOTS]
+    parser = argparse.ArgumentParser(
+        description="T-004 provider smoke test for structured output, judges, and embeddings."
+    )
+    parser.add_argument(
+        "--slots",
+        type=str,
+        default=None,
+        help=(
+            "Comma-separated slot names to run (default: all). "
+            f"Valid: {', '.join(slot_names)}"
+        ),
+    )
+    parser.add_argument(
+        "--skip-embeddings",
+        action="store_true",
+        help="Skip the embeddings smoke test (step 4).",
+    )
+    parser.add_argument(
+        "--max-paid",
+        type=int,
+        default=DEFAULT_MAX_PAID_CALLS,
+        help=f"Maximum paid-key requests allowed in this run (default: {DEFAULT_MAX_PAID_CALLS}).",
+    )
+    args = parser.parse_args(argv)
+
+    if args.max_paid < 0:
+        parser.error("--max-paid must be >= 0")
+
+    if args.slots is None:
+        selected_slots = list(SLOTS)
+    else:
+        raw_parts = [part.strip() for part in args.slots.split(",")]
+        requested = [part for part in raw_parts if part]
+        if not requested:
+            parser.error("--slots must name at least one slot")
+        valid_set = set(slot_names)
+        unknown = [name for name in requested if name not in valid_set]
+        if unknown:
+            parser.error(
+                f"Unknown slot(s): {', '.join(unknown)}. Valid slots: {', '.join(slot_names)}"
+            )
+        requested_set = set(requested)
+        selected_slots = [slot for slot in SLOTS if slot.name in requested_set]
+
+    return selected_slots, args.skip_embeddings, args.max_paid
+
+
+def format_answer_row(slot_name: str, q_label: str, model: str, metrics: dict[str, Any]) -> str:
+    n = metrics["runs_planned"]
+    return (
+        f"{slot_name:<16} | {q_label:<6} | {model:<34} | "
+        f"{fmt_ratio(metrics['valid_schema'], n):>5} | "
+        f"{fmt_ratio(metrics['answerable_true'], n):>3} | "
+        f"{fmt_ratio(metrics['quotes_verified_literal'], n):>5} | "
+        f"{fmt_ratio(metrics['quotes_verified_normalized'], n):>5} | "
+        f"{format_finish_reasons(metrics['finish_reasons']):<16} | "
+        f"{fmt_num(metrics['median_latency_ms'], 0):>7} | "
+        f"{fmt_num(metrics['median_prompt_tokens'], 0):>6} | "
+        f"{fmt_num(metrics['median_completion_tokens'], 0):>7} | "
+        f"{fmt_num(metrics['median_reasoning_tokens'], 0):>6}"
+    )
+
+
+def format_judge_row(slot_name: str, mode_label: str, model: str, metrics: dict[str, Any]) -> str:
+    n = metrics["runs_planned"]
+    return (
+        f"{slot_name:<16} | {mode_label:<6} | {model:<34} | "
+        f"{fmt_ratio(metrics['valid_schema'], n):>5} | "
+        f"{fmt_ratio(metrics['verdict_matches'], n):>5} | "
+        f"{format_finish_reasons(metrics['finish_reasons']):<16} | "
+        f"{fmt_num(metrics['median_latency_ms'], 0):>7} | "
+        f"{fmt_num(metrics['median_prompt_tokens'], 0):>6} | "
+        f"{fmt_num(metrics['median_completion_tokens'], 0):>7} | "
+        f"{fmt_num(metrics['median_reasoning_tokens'], 0):>6}"
+    )
+
+
+def print_summary(results: dict[str, Any], secrets: list[str], results_path: Path) -> None:
     lines: list[str] = []
 
     lines.append("")
     lines.append("Answer slots")
-    ans_header = (
-        f"{'Slot':<16} | {'Model':<34} | {'Valid':>5} | {'LitQ':>5} | {'NormQ':>5} | "
-        f"{'Finish':<16} | {'Med ms':>7} | {'In tok':>6} | {'Out tok':>7} | {'Reas':>6}"
-    )
-    lines.append(ans_header)
-    lines.append("-" * len(ans_header))
-    for row in results["answer_slots"]:
-        n = row["runs_planned"]
-        lines.append(
-            f"{row['slot']:<16} | {row['model']:<34} | "
-            f"{fmt_ratio(row['valid_schema'], n):>5} | "
-            f"{fmt_ratio(row['quotes_verified_literal'], n):>5} | "
-            f"{fmt_ratio(row['quotes_verified_normalized'], n):>5} | "
-            f"{format_finish_reasons(row['finish_reasons']):<16} | "
-            f"{fmt_num(row['median_latency_ms'], 0):>7} | "
-            f"{fmt_num(row['median_prompt_tokens'], 0):>6} | "
-            f"{fmt_num(row['median_completion_tokens'], 0):>7} | "
-            f"{fmt_num(row['median_reasoning_tokens'], 0):>6}"
+    if results["answer_slots"]:
+        ans_header = (
+            f"{'Slot':<16} | {'Q':<6} | {'Model':<34} | {'Valid':>5} | {'Ans':>3} | "
+            f"{'LitQ':>5} | {'NormQ':>5} | {'Finish':<16} | {'Med ms':>7} | "
+            f"{'In tok':>6} | {'Out tok':>7} | {'Reas':>6}"
         )
+        lines.append(ans_header)
+        lines.append("-" * len(ans_header))
+        for row in results["answer_slots"]:
+            for q_id, q_data in row["questions"].items():
+                lines.append(format_answer_row(row["slot"], q_id, row["model"], q_data))
+                probe = q_data.get("token_budget_probe")
+                if probe is not None:
+                    lines.append(
+                        format_answer_row(
+                            row["slot"],
+                            f"{q_id}@{probe['max_tokens']}",
+                            row["model"],
+                            probe,
+                        )
+                    )
+    else:
+        lines.append("  (none selected)")
 
     lines.append("")
     lines.append("Judge slots")
-    jdg_header = (
-        f"{'Slot':<16} | {'Model':<34} | {'Valid':>5} | {'Match':>5} | "
-        f"{'Finish':<16} | {'Med ms':>7} | {'In tok':>6} | {'Out tok':>7} | {'Reas':>6}"
-    )
-    lines.append(jdg_header)
-    lines.append("-" * len(jdg_header))
-    for row in results["judge_slots"]:
-        n = row["runs_planned"]
-        lines.append(
-            f"{row['slot']:<16} | {row['model']:<34} | "
-            f"{fmt_ratio(row['valid_schema'], n):>5} | "
-            f"{fmt_ratio(row['verdict_matches'], n):>5} | "
-            f"{format_finish_reasons(row['finish_reasons']):<16} | "
-            f"{fmt_num(row['median_latency_ms'], 0):>7} | "
-            f"{fmt_num(row['median_prompt_tokens'], 0):>6} | "
-            f"{fmt_num(row['median_completion_tokens'], 0):>7} | "
-            f"{fmt_num(row['median_reasoning_tokens'], 0):>6}"
+    if results["judge_slots"]:
+        jdg_header = (
+            f"{'Slot':<16} | {'Mode':<6} | {'Model':<34} | {'Valid':>5} | {'Match':>5} | "
+            f"{'Finish':<16} | {'Med ms':>7} | {'In tok':>6} | {'Out tok':>7} | {'Reas':>6}"
         )
+        lines.append(jdg_header)
+        lines.append("-" * len(jdg_header))
+        for row in results["judge_slots"]:
+            lines.append(
+                format_judge_row(row["slot"], str(row["max_tokens"]), row["model"], row)
+            )
+            probe = row.get("token_budget_probe")
+            if probe is not None:
+                lines.append(
+                    format_judge_row(
+                        row["slot"],
+                        f"@{probe['max_tokens']}",
+                        row["model"],
+                        probe,
+                    )
+                )
+    else:
+        lines.append("  (none selected)")
 
     emb = results["embeddings"]
-    emb_free = emb["free"]
-    emb_paid = emb["paid"]
-    sim = emb_free["similarities"]
-    b100 = emb_free["batch_100"]
-    b250 = emb_free["batch_250"]
-    rl_observed = emb_free["ratelimit_headers_observed"]
-
     lines.append("")
-    lines.append(f"Embeddings ({emb['model']})")
-    lines.append(f"  Free dimension: {emb_free['dimension']}")
-    lines.append(
-        f"  Batch 100: accepted={b100['accepted']}, status={b100['http_status']}, "
-        f"latency_ms={fmt_num(b100['latency_ms'], 1)}"
-    )
-    lines.append(
-        f"  Batch 250: accepted={b250['accepted']}, status={b250['http_status']}, "
-        f"latency_ms={fmt_num(b250['latency_ms'], 1)}"
-    )
-    lines.append(
-        "  Cosine similarities: "
-        f"PT<->EN_trans={fmt_num(sim['pt_vs_en_translation'], 4)}, "
-        f"PT<->EN_unrel={fmt_num(sim['pt_vs_en_unrelated'], 4)}, "
-        f"EN_trans<->EN_unrel={fmt_num(sim['en_translation_vs_en_unrelated'], 4)}"
-    )
-    if any(bool(hdrs) for hdrs in rl_observed.values()):
-        lines.append(f"  Rate-limit headers: {json.dumps(rl_observed, ensure_ascii=True)}")
+    if emb is None:
+        lines.append(f"Embeddings ({EMBED_MODEL}): skipped (--skip-embeddings)")
     else:
-        lines.append(f"  Rate-limit headers: {emb_free['batch_request_counting_note']}")
-    lines.append(
-        f"  Paid check ({emb_paid['api_key_env']}): accepted={emb_paid['accepted']}, "
-        f"dimension={emb_paid['dimension']}, "
-        f"same_as_free={emb_paid['same_dimension_as_free']}, "
-        f"status={emb_paid['http_status']}"
-    )
+        emb_free = emb["free"]
+        emb_paid = emb["paid"]
+        sim = emb_free["similarities"]
+        dim768 = emb_free["dim_768"]
+        sim768 = dim768["similarities"]
+        rl_observed = emb_free["ratelimit_headers_observed"]
+
+        lines.append(f"Embeddings ({emb['model']})")
+        lines.append(f"  Free default dimension: {emb_free['dimension']}")
+        lines.append(
+            "  Default similarities: "
+            f"PT<->EN_trans={fmt_num(sim['pt_vs_en_translation'], 4)}, "
+            f"PT<->EN_unrel={fmt_num(sim['pt_vs_en_unrelated'], 4)}, "
+            f"EN_trans<->EN_unrel={fmt_num(sim['en_translation_vs_en_unrelated'], 4)} "
+            f"(margin={fmt_num(emb_free['default_separation_margin'], 4)})"
+        )
+        lines.append(
+            f"  Dimension {dim768['requested_dimensions']} check: "
+            f"accepted={dim768['accepted']}, status={dim768['call']['http_status']}, "
+            f"dimension={dim768['dimension']}, "
+            f"latency_ms={fmt_num(dim768['call']['latency_ms'], 1)}"
+        )
+        lines.append(
+            f"  Dim-{dim768['requested_dimensions']} similarities: "
+            f"PT<->EN_trans={fmt_num(sim768['pt_vs_en_translation'], 4)}, "
+            f"PT<->EN_unrel={fmt_num(sim768['pt_vs_en_unrelated'], 4)}, "
+            f"EN_trans<->EN_unrel={fmt_num(sim768['en_translation_vs_en_unrelated'], 4)} "
+            f"(margin={fmt_num(dim768['separation_margin'], 4)})"
+        )
+        lines.append(
+            f"  Recommended EMBED_DIM: {emb_free['recommended_embed_dim']} "
+            f"({emb_free['recommendation_reason']})"
+        )
+        for batch_rec in emb_free["batches"]:
+            lines.append(
+                f"  Batch {batch_rec['batch_size']}: accepted={batch_rec['accepted']}, "
+                f"status={batch_rec['http_status']}, "
+                f"latency_ms={fmt_num(batch_rec['latency_ms'], 1)}"
+            )
+        if emb_free["batches_skipped_after_refusal"]:
+            skipped_str = ", ".join(str(s) for s in emb_free["batches_skipped_after_refusal"])
+            lines.append(f"  Batches skipped after refusal: {skipped_str}")
+        lines.append(f"  Largest accepted batch: {emb_free['largest_accepted_batch']}")
+        if any(bool(hdrs) for hdrs in rl_observed.values()):
+            lines.append(f"  Rate-limit headers: {json.dumps(rl_observed, ensure_ascii=True)}")
+        else:
+            lines.append(f"  Rate-limit headers: {emb_free['batch_request_counting_note']}")
+        lines.append(
+            f"  Paid check ({emb_paid['api_key_env']}): accepted={emb_paid['accepted']}, "
+            f"dimension={emb_paid['dimension']}, "
+            f"same_as_free={emb_paid['same_dimension_as_free']}, "
+            f"status={emb_paid['http_status']}"
+        )
 
     lines.append("")
     lines.append(
         f"Paid-key requests sent: {results['paid_calls_sent']} / {results['paid_calls_cap']}"
     )
     lines.append(
-        f"Detailed results written to: {RESULTS_PATH.relative_to(REPO_ROOT).as_posix()}"
+        f"Detailed results written to: {results_path.relative_to(REPO_ROOT).as_posix()}"
     )
 
     output = redact_secrets("\n".join(lines), secrets)
     print(output, flush=True)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    selected_slots, skip_embeddings, max_paid = parse_args(argv)
+    run_started_utc = datetime.now(UTC)
 
     env_map = load_dotenv(ENV_PATH)
     secrets = collect_secret_values(env_map)
 
-    answer_messages = build_answer_messages()
+    answer_prompt_chars = {
+        qid: sum(len(m["content"]) for m in build_answer_messages(qtext))
+        for qid, qtext in ANSWER_QUESTIONS
+    }
     judge_correct_msgs = build_judge_messages(JUDGE_CANDIDATE_CORRECT)
     judge_wrong_msgs = build_judge_messages(JUDGE_CANDIDATE_WRONG)
 
-    smoke = SmokeClient(env_map=env_map, secrets=secrets)
+    smoke = SmokeClient(env_map=env_map, secrets=secrets, max_paid_calls=max_paid)
     answer_results: list[dict[str, Any]] = []
     judge_results: list[dict[str, Any]] = []
+    embedding_results: dict[str, Any] | None = None
     try:
-        print("Running T-004 provider smoke test ...", flush=True)
-        for slot in SLOTS:
+        print(
+            f"Running T-004 provider smoke test "
+            f"(slots={','.join(s.name for s in selected_slots)}, "
+            f"skip_embeddings={skip_embeddings}, max_paid={max_paid}) ...",
+            flush=True,
+        )
+        for slot in selected_slots:
             if slot.kind == "answer":
                 answer_results.append(run_answer_slot(smoke, slot))
             else:
                 judge_results.append(run_judge_slot(smoke, slot))
-        embedding_results = run_embeddings(smoke)
+        if not skip_embeddings:
+            embedding_results = run_embeddings(smoke)
     finally:
         smoke.close()
 
+    results_path = make_results_path(run_started_utc)
     results: dict[str, Any] = {
-        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "timestamp_utc": run_started_utc.isoformat(),
+        "run_config": {
+            "slots": [s.name for s in selected_slots],
+            "skip_embeddings": skip_embeddings,
+            "max_paid": max_paid,
+            "answer_max_output_tokens": ANSWER_MAX_OUTPUT_TOKENS,
+            "judge_max_output_tokens": JUDGE_MAX_OUTPUT_TOKENS,
+            "probe_max_output_tokens": PROBE_MAX_OUTPUT_TOKENS,
+            "probe_runs": PROBE_RUNS,
+            "embed_test_dim": EMBED_TEST_DIM,
+            "embed_batch_sizes": list(EMBED_BATCH_SIZES),
+        },
         "paid_calls_sent": smoke.paid_calls_sent,
-        "paid_calls_cap": MAX_PAID_CALLS,
+        "paid_calls_cap": smoke.max_paid_calls,
         "prompt_stats": {
             "answer_chunk_count": len(ANSWER_CHUNKS),
             "answer_chunk_chars": {str(k): len(v) for k, v in ANSWER_CHUNKS.items()},
-            "answer_total_prompt_chars": sum(len(m["content"]) for m in answer_messages),
+            "answer_total_prompt_chars": answer_prompt_chars,
             "judge_correct_prompt_chars": sum(len(m["content"]) for m in judge_correct_msgs),
             "judge_wrong_prompt_chars": sum(len(m["content"]) for m in judge_wrong_msgs),
         },
@@ -1383,11 +1768,11 @@ def main() -> None:
         "embeddings": embedding_results,
     }
 
-    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    results_path.parent.mkdir(parents=True, exist_ok=True)
     serialized = redact_secrets(json.dumps(results, indent=2, ensure_ascii=False), secrets)
-    RESULTS_PATH.write_text(serialized + "\n", encoding="utf-8")
+    results_path.write_text(serialized + "\n", encoding="utf-8")
 
-    print_summary(results, secrets)
+    print_summary(results, secrets, results_path)
 
 
 if __name__ == "__main__":
