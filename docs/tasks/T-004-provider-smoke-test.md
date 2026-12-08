@@ -47,7 +47,11 @@ R3. **Token budget probe.** If a free slot still ends any run with `finish_reaso
 R4. **Command-line selection and paid cap.** `--slots name1,name2` runs only the named slots (default: all); `--skip-embeddings` skips step 4; `--max-paid N` sets the paid-call guard for this run (default **0**, so a run sends no paid request unless the orchestrator passes a value the owner approved). The guard counts as before.
 R5. **Results file per run.** Write `spikes/data/provider_smoke-<UTC timestamp>.json` so a later run does not overwrite an earlier one; keep the first run's file as it is.
 
-The orchestrator will first run the free slots only (`--max-paid 0 --skip-embeddings`). `paid-gemini` uses the same model as `free-gemini`; `judge-gemini` is rerun only if the owner approves extra paid calls.
+R6. **Embedding dimension 768.** With the free key, repeat the three-sentence similarity check with `dimensions: 768` in the request. Record whether the endpoint accepts it, the returned dimension, and the three similarities. Recommend `EMBED_DIM` = 768 if it is accepted and the separation holds (PT↔translation still clearly above PT↔unrelated); otherwise 3,072.
+R7. **Largest working batch.** With the free key, send batches of 10, 25 and 50 short sentences (stop at the first refusal), pacing so the key stays under 100 RPM and 30,000 TPM, and record status and latency for each. Drop the batches of 100 and 250 (refused in run 1).
+R8. **Findings for T-021 and T-024 (report, step 9).** The report records as findings: each slot needs its own reasoning setting and its own output-token limit (one global `ANSWER_MAX_OUTPUT_TOKENS` does not fit reasoning models); and `gemini-3.5-flash-lite` answered `answerable: false` to the two-part question in 7 of 7 runs in run 1. Any change these findings call for in `architecture.md` or `requirements.md` is proposed in the Handoff, not made (owner gate).
+
+The owner approved 2 extra paid calls on `judge-gemini` (one correct and one wrong candidate). The orchestrator runs the free slots and the embeddings with `--max-paid 0`, then `judge-gemini` alone with `--max-paid 2`.
 
 **Acceptance tests.** None; this is a spike.
 
