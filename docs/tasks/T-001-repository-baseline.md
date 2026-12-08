@@ -29,7 +29,7 @@
 
 **Verification.** The eight check commands of `AGENTS.md` section 8 for `apps/api` and `apps/web` pass (`uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`, `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`). `docker compose up --build` is not required for this task. `grep -ri "project template" --include="*.md" --include="*.tsx" --include="*.toml" --exclude-dir=node_modules --exclude-dir=docs .` returns nothing (`docs/` is excluded: it quotes the phrase in D-001 and in this file).
 
-**Headless mode.** AGY runs with `agy -p`, which denies every shell command and ends the turn without output. Do not run any command, `git` included: read and edit files only. In the Handoff, under Verification output, write `Not run: headless mode denies shell commands` and list the commands; the reviewer runs them. The working tree already holds partial edits from an earlier interrupted session: check them against this spec and finish them.
+**Headless mode.** AGY runs with `agy -p` and a session allowlist: read and write inside this repository, `git status`, `git diff`, `git log`, and the check commands of `AGENTS.md` section 8. Any other command is denied and ends the turn, so do not try others (no `cd` chains, no `git commit`). If a check command is denied, write `Not run: denied in headless mode` under Verification output and list it; the reviewer runs it. The working tree already holds partial edits from an earlier interrupted session: check them against this spec and finish them.
 
 **Out of scope.** Any product feature, new dependency, database change, or change to the deploy job.
 
