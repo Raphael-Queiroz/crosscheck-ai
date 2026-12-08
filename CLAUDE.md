@@ -24,7 +24,13 @@ How to run AGY:
 
 - Only in the background, one run per step: `agy -p "<message>" --model gemini-4-neon-xhigh --settings <file>`, from the repository root. Wait for the completion notice; do not read AGY's output or a terminal while it runs. A new run per step also gives each role change a new session.
 - When it finishes, read only the task file and `git diff`. Read the tail of AGY's output only if the task file was not updated.
-- Never use `--dangerously-skip-permissions`. Headless mode denies every permission it would prompt for and ends the turn without writing anything, so pass a session-only allowlist with `--settings` (a JSON file: `{"permissions": {"allow": [...]}}`, kept outside Git) holding only: `read_file(<repo root>)`, `write_file(<repo root>)`, `command(git status)`, `command(git diff)`, `command(git log)`, and the check commands of `AGENTS.md` section 8 (`uv sync`, `uv run ruff`, `uv run pytest`, `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`). Use forward slashes in the paths.
+- Never use `--dangerously-skip-permissions`. Headless mode denies every permission it would prompt for and ends the turn without writing anything, and its commands run in a terminal sandbox with no network and no write access outside the workspace. Pass a session-only settings file with `--settings` (JSON `{"permissions": {"allow": [...], "deny": [...]}}`, kept outside Git; forward slashes in paths; deny wins over allow). Grant per task the least it needs:
+  - **Files:** `read_file` and `write_file` only on the folders the task touches. Always deny `read_file(<repo root>/.env)` and `write_file(<repo root>/.env)`.
+  - **Git:** `command(git status)`, `command(git diff)`, `command(git log)`.
+  - **Checks:** the commands of `AGENTS.md` section 8 the task needs (on Windows a command rule must match the whole line, so use `command(regex:...)` where arguments vary).
+  - **Dependencies, default list:** `command(regex:uv sync --locked( .*)?)`, `command(regex:npm ci( .*)?)`, plus `read_url(pypi.org)`, `read_url(files.pythonhosted.org)`, `read_url(registry.npmjs.org)` (these open the sandbox's network to those hosts only) and `write_file` on the uv and npm cache folders (`uv cache dir`, `npm config get cache`).
+  - **Dependencies, extended list:** add `command(regex:uv (add|lock)( .*)?)` and `command(regex:npm install( .*)?)` only when the task names a new dependency.
+  - Tested on 2026-12-08 in a throwaway copy with a fake `.env`: `uv sync --locked` and `npm ci` worked, another domain was refused, and `.env` could be read neither by AGY's file tool nor by a shell command.
 - Headless AGY cannot commit. The orchestrator commits its work on the task branch and says so in the commit message.
 - If AGY cannot run a verification command in this mode, it says so in the Handoff, and the reviewer runs it.
 
