@@ -1,0 +1,88 @@
+:root {
+  color-scheme: light dark;
+  --background: #f6f7f9;
+  --surface: #ffffff;
+  --border: #d9dde3;
+  --text: #16191d;
+  --muted: #5b6470;
+  --ok: #1a7f37;
+  --error: #c62828;
+  --checking: #8a929c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #111418;
+    --surface: #1a1e24;
+    --border: #2e343c;
+    --text: #eef0f3;
+    --muted: #9aa3ae;
+    --ok: #4cc26b;
+    --error: #f0736c;
+    --checking: #7c8590;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 3rem 1rem;
+}
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.5rem;
+}
+
+.status {
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+.status h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.status p {
+  margin: 0.5rem 0 0;
+}
+
+.status .checked {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.dot {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--checking);
+}
+
+.status[data-state="ok"] .dot {
+  background: var(--ok);
+}
+
+.status[data-state="database-unavailable"] .dot,
+.status[data-state="unreachable"] .dot {
+  background: var(--error);
+}

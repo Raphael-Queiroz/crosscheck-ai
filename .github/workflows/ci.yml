@@ -1,0 +1,184 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new push to a pull request cancels its previous run. Runs on main never cancel.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  api:
+    name: API
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest
+
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check types
+        run: npm run typecheck
+
+  images:
+    name: Publish images
+    # Only on main, and only after lint, types and tests pass.
+    if: github.event_name == 'push'
+    needs: [api, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        app: [api, web]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}-${{ matrix.app }}
+          tags: |
+            type=raw,value=latest
+            type=sha
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: apps/${{ matrix.app }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  deploy:
+    name: Deploy
+    # Runs only on push to main, after container images are published.
+    if: github.event_name == 'push'
+    needs: [images]
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+      VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+      REPO_NAME: ${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy over SSH
+        run: |
+          set -euo pipefail
+
+          if [ -z "${VPS_HOST}" ] || [ -z "${VPS_USER}" ] || [ -z "${VPS_SSH_KEY}" ] || [ -z "${VPS_HOST_KEY}" ]; then
+            echo "VPS deploy secrets are not configured; skipping deploy."
+            exit 0
+          fi
+
+          APP_DIR="${VPS_APP_DIR:-/opt/apps/${REPO_NAME}}"
+          SSH_DIR="$(mktemp -d)"
+          trap 'rm -rf "${SSH_DIR}"' EXIT
+          chmod 700 "${SSH_DIR}"
+
+          printf '%s\n' "${VPS_SSH_KEY}" | tr -d '\r' > "${SSH_DIR}/id_ed25519"
+          chmod 600 "${SSH_DIR}/id_ed25519"
+          printf '%s\n' "${VPS_HOST_KEY}" | tr -d '\r' > "${SSH_DIR}/known_hosts"
+          chmod 644 "${SSH_DIR}/known_hosts"
+
+          SSH_OPTS=(
+            -i "${SSH_DIR}/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=${SSH_DIR}/known_hosts"
+            -o ConnectTimeout=15
+          )
+
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" "mkdir -p '${APP_DIR}'"
+          scp "${SSH_OPTS[@]}" docker-compose.prod.yml "${VPS_USER}@${VPS_HOST}:${APP_DIR}/docker-compose.yml"
+
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" bash -s -- "${APP_DIR}" <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$1"
+          cd "${APP_DIR}"
+
+          if [ ! -f .env ]; then
+            echo "Missing ${APP_DIR}/.env on the server." >&2
+            exit 1
+          fi
+
+          docker compose pull
+          docker compose up -d --remove-orphans
+
+          WEB_PORT="$(grep -E '^WEB_PORT=' .env | tail -n1 | cut -d= -f2- | tr -d '\r' || true)"
+          WEB_PORT="${WEB_PORT:-3000}"
+
+          for i in $(seq 1 15); do
+            if curl -sf --max-time 8 "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
+              echo "Health check passed on attempt ${i} (127.0.0.1:${WEB_PORT})."
+              docker compose ps
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Health check failed on 127.0.0.1:${WEB_PORT}." >&2
+          docker compose ps
+          docker compose logs --tail=30 web api
+          exit 1
+          REMOTE
