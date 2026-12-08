@@ -1,0 +1,187 @@
+# Crosscheck — Architecture for Stage 1
+
+This file says **how** the product is built. It is binding. To change something here, add an entry to `docs/decisions.md` first (owner gate).
+
+Items marked **TBD-M0** are fixed by a task in milestone M0 and then written here.
+
+## 1. Stack
+
+| Layer | Choice |
+|---|---|
+| Web, widget, showcase sites | Next.js 16 (App Router), React 19, TypeScript, shadcn/ui components |
+| API, ingestion, evaluation | Python 3.12, FastAPI, Pydantic, psycopg 3, managed with `uv` |
+| Database, search, queue, counters | Postgres 18 with `pgvector` |
+| PDF text extraction | `pypdf` (see decision D-006) |
+| AI | External APIs through the provider layer in section 7. No model runs on the server. |
+| Tests | `pytest` against a real Postgres; one Playwright test for the widget on a second origin |
+| Delivery | Docker Compose, images on ghcr.io, deploy over SSH from CI, Caddy and Cloudflare in front |
+
+Not used: a separate vector database, Redis, LLM orchestration frameworks, PyMuPDF (AGPL).
+
+## 2. Repository layout
+
+```
+apps/web/        Next.js app: pages, /embed, widget.js, proxy of /v1 to the API
+apps/api/        FastAPI app
+  app/           routes, services, provider layer, worker
+  tests/         pytest
+eval/            golden sets, eval results
+seed/            manifest of FAA sources, clinic document sources
+docs/            spec, plan, tasks, decisions
+```
+
+Only `web` is reachable from outside. The Next.js server forwards `/v1/*` and `/healthz` to the API on the internal network.
+
+## 3. Data model
+
+All tables below except `usage_counter` and `block_log` have `tenant_id uuid not null` and row-level security with `FORCE`.
+
+| Table | Columns (besides `id`, `tenant_id`, `created_at`) |
+|---|---|
+| `tenant` | `slug`, `name`, `kind` (`showcase` \| `sandbox`), `default_locale`, `modules jsonb`, `public_key`, `allowed_origins text[]`, `llm_profile jsonb null`, `owner_visitor_id null`, `expires_at null` |
+| `visitor` | `ip_hash`. Not tenant-scoped. |
+| `document` | `title`, `source_type` (`pdf`), `source_url`, `revision`, `effective_date`, `sha256`, `page_count`, `char_count`, `language`, `status` (`pending` \| `processing` \| `ready` \| `failed`), `failure_reason`, `file_path` |
+| `chunk` | `document_id`, `page`, `ordinal`, `text`, `tsv tsvector`, `embedding vector(EMBED_DIM)`, `embedding_model` |
+| `conversation` | `visitor_id`, `channel` (`web_widget`) |
+| `message` | `conversation_id`, `role`, `text`, `outcome`, `language`, `statements jsonb`, `sources jsonb`, `retrieved jsonb`, `provider_slot`, `model`, `tokens_in`, `tokens_out`, `cost_usd`, `latency_ms` |
+| `usage_counter` | `scope`, `key`, `window_start`, `count`. Not tenant-scoped; holds no tenant content. |
+| `block_log` | `reason`, `scope`, `created_at`. Not tenant-scoped. |
+
+The `tenant` table itself is under RLS (`id = current tenant`). Resolving a tenant from a public key goes through one `SECURITY DEFINER` function, `resolve_tenant(public_key)`, which returns the id only.
+
+No approximate vector index in Stage 1: search is exact within one tenant (decision D-008).
+
+## 4. Database roles
+
+| Role | Used by | Rights |
+|---|---|---|
+| `owner` | migrations only | owns the tables |
+| `app` | every API request, and the evaluation | no ownership; bound by RLS; sets `app.tenant_id` with `SET LOCAL` inside each transaction |
+| `maintenance` | background worker (finding pending documents and expired sandboxes) and `seed` | bypasses RLS |
+
+The worker uses `maintenance` only to find work. It processes each document inside that document's tenant context with the `app` role.
+
+## 5. Request flow for a question
+
+1. Check the visitor token, then the per-visitor, per-IP and global limits. On a limit: outcome `limit_reached`, no AI call.
+2. Embed the question. Run full-text search and vector search inside the tenant; fuse with reciprocal rank; keep the top `RETRIEVAL_TOP_K`.
+3. If the best vector similarity is below `RETRIEVAL_MIN_SIMILARITY`: outcome `refused_no_evidence`, no answer-model call.
+4. Call the answer model with the question and the numbered chunks. It must return:
+
+```json
+{
+  "answerable": true,
+  "language": "pt",
+  "statements": [
+    { "text": "…", "citations": [ { "chunk": 2, "quote": "literal text from chunk 2" } ] }
+  ]
+}
+```
+
+5. Verify each citation in code. Drop failed citations, then statements with none left. Decide the outcome.
+6. Store the message. Return the payload below.
+
+**Response payload of `POST /v1/assistants/{key}/messages`**
+
+```json
+{
+  "conversation_id": "uuid",
+  "outcome": "answered | partially_verified | refused_no_evidence | refused_unverified | limit_reached | error",
+  "language": "pt",
+  "statements": [ { "text": "…", "sources": [1] } ],
+  "sources": [
+    { "n": 1, "document_id": "uuid", "title": "…", "page": 3, "quote": "…", "revision": "…", "url": "/v1/documents/{id}/file#page=3" }
+  ],
+  "related": [ { "title": "…", "page": 5, "url": "…" } ],
+  "usage": { "latency_ms": 1840, "tokens_in": 2950, "tokens_out": 210, "cost_usd": 0.0, "provider_slot": "…" }
+}
+```
+
+`statements` is empty for every outcome except `answered` and `partially_verified`.
+
+## 6. API routes
+
+All under `/v1`, called by the web app and the widget. Tenant-scoped routes require the header `Authorization: Bearer <visitor token>`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /healthz` | Liveness of API and database |
+| `POST /v1/visitors` | Body: Turnstile token. Returns a visitor token. |
+| `GET /v1/assistants/{key}` | Public config: name, locale, suggested questions, notices |
+| `POST /v1/assistants/{key}/messages` | Ask a question (section 5) |
+| `POST /v1/sandboxes` | Create a trial. Body: acceptance flag. Returns its public key and expiry. |
+| `GET /v1/sandboxes/{key}` | Files with status, and budget used |
+| `POST /v1/sandboxes/{key}/documents` | Upload one PDF (multipart) |
+| `GET /v1/documents/{id}/file` | The PDF, only inside its tenant |
+| `GET /v1/quality` | Latest evaluation summary |
+
+The visitor token is `v1.<visitor id>.<issued at>.<HMAC>` signed with `SESSION_SECRET`. It is stored in the iframe's `localStorage`, never in a cookie.
+
+## 7. AI provider layer
+
+One module exposes `generate(messages, schema)` and `embed(texts)`.
+
+- **Answer slots** come from `LLM_SLOTS`, a JSON list. Each slot: `name`, `base_url`, `model`, `api_key_env`, `paid` (bool), `price_in`, `price_out` (USD per million tokens).
+- Free slots take turns per request. On HTTP 429 or 5xx the slot cools down for `LLM_SLOT_COOLDOWN_SECONDS` and the request moves on. The paid slot runs only when all free slots are cooling down, within the paid caps.
+- `LLM_PIN_SLOT` forces a single slot (used for the final evaluation and for recording the video).
+- **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, with `EMBED_API_KEY` first and `EMBED_PAID_API_KEY` second. There is no fallback to another embedding model.
+- **Judges** for the evaluation come from `JUDGE_SLOTS`, same shape, two slots from different providers.
+
+Which providers and models fill the slots: **TBD-M0** (`docs/spec/provider-limits.md`).
+
+## 8. Ingestion and widget
+
+**Ingestion.** Validate (order in R-SBX-03) → extract text per page → split each page into chunks of about `CHUNK_CHARS` with `CHUNK_OVERLAP` → embed in batches → store. The worker is a loop inside the API process: it takes one `pending` document at a time with `FOR UPDATE SKIP LOCKED`, and once an hour deletes expired sandboxes.
+
+**Widget.** `GET /widget.js` is plain JavaScript with no dependencies. It reads `data-assistant` from its own tag, adds a launcher, and opens an iframe to `/embed/<key>`. The embed page sends `Content-Security-Policy: frame-ancestors` built from the tenant's `allowed_origins`.
+
+```html
+<script src="https://crosscheck.viewboxlabs.com/widget.js" data-assistant="pk_clinic_demo" async></script>
+```
+
+## 9. Configuration keys
+
+Every limit is a key. The defaults below are development defaults; production values live only on the server.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `SBX_MAX_FILES` | 5 | Files per trial |
+| `SBX_MAX_FILE_MB` | 10 | Size per file |
+| `SBX_MAX_PAGES_PER_FILE` | 40 | Pages per file |
+| `SBX_MAX_PAGES_TOTAL` | 100 | Pages per trial |
+| `SBX_MAX_CHARS_PER_PAGE` | 6000 | Extracted characters per page |
+| `SBX_MAX_CHARS_TOTAL` | 300000 | Extracted characters per trial |
+| `SBX_TTL_HOURS` | 24 | Life of a trial |
+| `SBX_PARSE_TIMEOUT_SECONDS` | 20 | Time limit to read one PDF |
+| `SBX_NEW_PER_IP_PER_DAY` | 2 | New trials per IP per day |
+| `SBX_MAX_ACTIVE` | 50 | Trials alive at once |
+| `QUESTIONS_PER_VISITOR_PER_DAY` | 20 | |
+| `QUESTIONS_PER_VISITOR_PER_MINUTE` | 6 | |
+| `QUESTIONS_PER_IP_PER_DAY` | 40 | |
+| `QUESTION_MAX_CHARS` | 500 | |
+| `ANSWER_MAX_OUTPUT_TOKENS` | 600 | |
+| `GLOBAL_LLM_CALLS_PER_DAY` | TBD-M0 | 70% of the real free daily limit |
+| `GLOBAL_EMBED_CALLS_PER_DAY` | TBD-M0 | |
+| `GLOBAL_UPLOADS_PER_DAY` | 60 | |
+| `GLOBAL_UPLOAD_CHARS_PER_DAY` | 6000000 | |
+| `PAID_DAILY_CAP_USD` | 0.50 | |
+| `PAID_MAX_REQUEST_USD` | 0.01 | |
+| `LLM_SLOTS`, `LLM_PIN_SLOT`, `LLM_SLOT_COOLDOWN_SECONDS` | — | Section 7 |
+| `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
+| `JUDGE_SLOTS` | — | Section 7 |
+| `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
+| `RETRIEVAL_MIN_SIMILARITY` | TBD after the first evaluation baseline | Evidence threshold |
+| `CHUNK_CHARS`, `CHUNK_OVERLAP` | 1000, 150 | |
+| `MESSAGE_RETENTION_DAYS` | 7 | Showcase conversations |
+| `SESSION_SECRET` | — | Signs visitor tokens |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | — | Use Cloudflare's documented test keys in development and CI |
+| `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` | — | `app` and `maintenance` roles |
+| `DATA_DIR` | `/data` | Root of tenant files |
+
+## 10. Evaluation files
+
+- `seed/manifest.yaml` — one entry per FAA document: `slug`, `title`, `url`, `sha256`, `revision`, `effective_date`, `language`, `pages`. FAA PDFs are not committed.
+- `eval/golden/<tenant>.jsonl` — one item per line: `id`, `question`, `language`, `type` (`direct` \| `hard` \| `unanswerable` \| `cross_language`), `answerable`, `reference_answer`, `sources` (`document_slug`, `page`, `supporting_quote`).
+- `eval/results/<date>-<tenant>.json` and `.md` — written by `eval run`.
+
+Page numbers everywhere are positions in the PDF file starting at 1, not printed page labels.
