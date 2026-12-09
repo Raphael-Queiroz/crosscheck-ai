@@ -1,6 +1,6 @@
 # T-022 — Ingestion worker and document states
 
-- **Status:** in-progress (implementation: the writer answered the spec check by editing the Spec section; build it and fill the Handoff)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -81,5 +81,57 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
 No other questions.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/ingest.py` — new module implementing:
+  - `DocumentMeta` frozen dataclass (`title`, optional `source_url`, `revision`, `effective_date`, `language`).
+  - `add_document(conninfo, data_dir, tenant_id, pdf_path, meta) -> uuid.UUID`: validates `tenant_id`, streams the PDF while computing SHA-256 into `<data_dir>/<tenant_id>/<document_id>.pdf` (creating the folder), inserts the `pending` document row with forward-slash relative `file_path` inside a `set_tenant`-scoped transaction (works with both `maintenance` and `app` roles), and cleans up the copied file on any failure so the row and file exist together.
+  - `Ingestor(maintenance_conninfo, app_conninfo, *, data_dir, embed, embedding_model, chunk_chars, chunk_overlap)`: uses `maintenance_conninfo` only for `claim_next()` (`FOR UPDATE SKIP LOCKED`, oldest `created_at, id`) and `recover_interrupted()`; `run_once()` claims via `maintenance_conninfo` and executes all document reads, chunk deletes/inserts, and `ready`/`failed` updates via `app_conninfo` scoped with `set_tenant`. Calls `extract_pages` once, raises `NoTextError` when no page has text, computes `page_count`/`char_count`, chunks with `chunk_pages`, calls `embed` outside any open transaction, and records chunks + `ready` atomically (or sets `failed` with `no_text` / `limit_reached` / `embedding_failed` / `file_missing` / `internal_error` and zero chunks, logging `internal_error` with `document_id` and `tenant_id`).
+  - `reembed_tenant(app_conninfo, tenant_id, embed, embedding_model) -> int`: reads all tenant chunks ordered by `(document_id, ordinal, id)` under `set_tenant`, calls `embed` outside any transaction, and updates vectors + `embedding_model` in one `set_tenant`-scoped transaction; leaves all chunks unchanged if `embed` fails.
+  - CLI `python -m app.ingest reembed <tenant-slug>`: reads `DATABASE_URL` and `DATABASE_URL_MAINTENANCE`, resolves the slug through `maintenance` (exiting non-zero with a stderr message and zero provider calls when unknown), loads `ProviderSettings` only (not `Settings`), wires `ProviderLayer` with `PgUsageStore` on `DATABASE_URL`, calls `reembed_tenant` with `embed_documents` and `EMBED_MODEL`, and prints only the re-embedded chunk count.
+- `.env.example` — added `DATABASE_URL_MAINTENANCE=` with a one-line comment and no value.
+- `AGENTS.md` — added the `uv run python -m app.ingest reembed <tenant-slug>` row to section 8.
+- `apps/api/tests/test_ingest_unit.py` — 33 unit tests (no Postgres, real network blocked) covering `DocumentMeta`, `_vector_literal`, `add_document` (both roles, copy failure, mid-copy failure, DB insert failure cleanup, invalid UUID), `Ingestor` (role separation, single `extract_pages` call, `embed` outside open connections, all failure reasons, path traversal / cross-tenant `file_path` rejection, deleted-after-claim, reprocessing stale chunk replacement), `reembed_tenant` (empty tenant, isolation, failure rollback, validation), CLI argument handling (unknown slug with zero provider calls, missing DB env vars, bad/blank args, `ProviderSettings`-only loading, `PgUsageStore` on `app` URL, count-only stdout, password redaction on error), and `.env.example` presence.
+
+**Verification output.**
+- `uv run --directory apps/api ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `uv run --directory apps/api ruff format --check .` (exit 0):
+  ```
+  33 files already formatted
+  ```
+- `uv run --directory apps/api pytest tests/test_ingest.py --collect-only` (exit 0):
+  ```
+  ========================= 17 tests collected in 0.30s =========================
+  ```
+- `uv run --directory apps/api pytest tests/test_ingest_unit.py tests/test_env_example.py tests/test_chunking.py tests/test_chunking_unit.py tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role` (exit 0):
+  ```
+  tests\test_ingest_unit.py .................................              [ 12%]
+  tests\test_env_example.py .                                              [ 12%]
+  tests\test_chunking.py .....................                             [ 20%]
+  tests\test_chunking_unit.py ............................................ [ 36%]
+  ......                                                                   [ 39%]
+  tests\test_golden_check.py .....................................         [ 52%]
+  tests\test_golden_check_unit.py ...............................          [ 64%]
+  tests\test_providers.py ...........................................      [ 80%]
+  tests\test_providers_unit.py ........................................... [ 96%]
+  ...                                                                      [ 97%]
+  tests\test_providers_db.py .                                             [ 98%]
+  tests\test_isolation.py .....                                            [100%]
+
+  ============================= 268 passed in 2.33s =============================
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- Headless sandbox mode cannot access `.env` or Postgres, so the database acceptance suite (`uv run --env-file ../../.env pytest`, including `tests/test_ingest.py`) could not be executed in this session and is left for the reviewer to run against Postgres.
+- `reembed_tenant` uses `UPDATE chunk AS c ... FROM unnest(%s::uuid[], %s::text[]) AS v(id, embedding) WHERE c.id = v.id AND c.tenant_id = %s` to update all chunks in one round-trip with exact `rowcount` and explicit `::uuid[]` / `::text[]` casts; reviewer should verify it on Postgres 18 via `tests/test_ingest.py`.
+- `Ingestor._resolve_document_path` ensures `document.file_path` stays relative and resolves inside `<data_dir>/<tenant_id>`, rejecting absolute or escaping paths as `internal_error` before opening the file.
+- `Ingestor._mark_failed` also deletes any stale chunks for that document inside the tenant-scoped transaction so a failed document never retains partial chunks.
+- No acceptance tests, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-022-ingestion-worker` for the orchestrator to commit.
 
 ## Review (reviewer)
