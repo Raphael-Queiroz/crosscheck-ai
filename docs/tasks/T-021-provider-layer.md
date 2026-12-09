@@ -1,6 +1,6 @@
 # T-021 — Provider layer: slots, rotation, cooldown, paid caps, embeddings
 
-- **Status:** in-progress (implementation by Claude Code; AGY does only the section "Sub-step: third provider smoke script (AGY)")
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -85,8 +85,48 @@ No questions. The implementer is also the spec author on this critical task, so 
 
 ## Sub-step: third provider smoke script (AGY)
 
-Do what the Spec section "Sub-step for AGY (third provider smoke script)" says, then write here: the lines you changed, and the tail of the two `ruff` commands.
+- Changed `spikes/provider_smoke.py` lines 109–132 (`SLOTS`): added answer slots `free-openrouter-muse` (`meta/muse-ember-1.1:free`) and `free-openrouter-particle` (`particle-ai/particle-1:free`), both on `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`, `paid=False`, `rpm=20`, `tpm=None`, `runs=5`, `reasoning_params={"reasoning": {"effort": "low"}}`. Nothing else changed; script was not run.
+- Verification:
+  ```text
+  $ uv --directory apps/api run ruff check ../../spikes/provider_smoke.py
+  All checks passed!
+
+  $ uv --directory apps/api run ruff format --check ../../spikes/provider_smoke.py
+  1 file already formatted
+  ```
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/providers.py` (new): `Slot`, `ProviderSettings`, `slots_for_profile`, `HttpResponse`, `TransportError`, `urllib_transport`, `PgUsageStore`, `ProviderLayer` (`generate`, `embed_query`, `embed_documents`), `Generation`, `EmbedResult`, `LimitReached`, `ProviderError`.
+- `apps/api/tests/test_providers_unit.py` (new, implementer): urllib transport (JSON post, HTTP errors as responses, network errors without details), blank pin, slots from JSON env, invalid tenant profiles, negative prices, 200 without a message, Groq wait parsing, daily rest never under the cooldown, paid slot rate-limited, embedding branches (no free key, free 400, no paid key, failed paid release, unreadable response, per-request cap, empty input).
+- `apps/api/pyproject.toml`: `[tool.ruff.lint.isort] known-first-party = ["app"]`, so test imports keep their order before and after a new `app` module exists (the T-020 spec check hit this).
+- `.env.example`: provider keys with one-line comments, no values.
+- `spikes/provider_smoke.py`: two candidate slots (AGY sub-step). `docs/spec/provider-limits.md`: third-provider results.
+
+**Verification output.** From `apps/api`, Postgres up:
+```
+$ uv run --env-file ../../.env pytest -q tests/test_providers.py tests/test_providers_db.py tests/test_providers_unit.py tests/test_env_example.py
+77 passed in 1.19s
+$ uv run --env-file ../../.env pytest -q
+369 passed, 1 warning in 7.95s
+$ uv run ruff check .
+All checks passed!
+$ uv run ruff format --check .
+30 files already formatted
+$ uv run ruff check ../../spikes/provider_smoke.py
+All checks passed!
+```
+Third-provider smoke (orchestrator, `--max-paid 0`): `Paid-key requests sent: 0 / 0`; table in `docs/spec/provider-limits.md`, "Third free provider candidates".
+
+**Deviations from the spec.** `slots_for_profile` raises `ValueError` for an empty or duplicate-name profile (pydantic's `ValidationError` for field errors, which is a `ValueError` too). Nothing else.
+
+**Notes.**
+- Look first at the spending path: `ProviderLayer._attempt` (reserve before the call, correct or release after) and `PgUsageStore.reserve_paid` (single `INSERT … ON CONFLICT … WHERE` statement). The correction after a call may push the day's total a little above the cap when the real usage exceeds the estimate; the estimate counts the full output limit, so for answers this only happens if the provider bills more output than `max_tokens`. For embeddings the estimate is 4 characters per token.
+- The free-key minute window uses one-second buckets and counts buckets newer than 61 seconds, so it can only be stricter than 60 s, never looser.
+- Rest state is per process and is lost on restart: after a restart a resting slot is tried once more and rests again.
+- Daily-quota detection reads the error text (`per day`, `perday`, `daily`). Formats come from the providers' documented errors, not from a real exhausted quota.
+- Paid calls in this task: none.
+
 
 ## Review (reviewer)
