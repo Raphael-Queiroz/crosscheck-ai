@@ -1,6 +1,6 @@
 # T-028 — Evaluation runner, metrics and table
 
-- **Status:** spec-ready
+- **Status:** in-progress (spec check)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
