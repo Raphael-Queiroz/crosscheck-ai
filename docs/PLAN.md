@@ -141,7 +141,7 @@ The orchestrator writes one short summary here when a milestone closes: what was
 - `gemini-3.5-flash-lite` refuses multi-part questions unless reasoning is set to low; T-021 must set it per slot.
 - Headless AGY cannot commit or run every check; the orchestrator commits its work and runs the checks in review.
 
-### M1 — Data model, isolation, curation (summary written 2026-12-09; awaiting owner approval to close)
+### M1 — Data model, isolation, curation (closed 2026-12-09, approved by the owner)
 
 **Delivered.**
 - T-010: schema and migrations (`0001_initial.sql`), roles `owner`, `app` and `maintenance`, `python -m app.migrate`; D-018.
