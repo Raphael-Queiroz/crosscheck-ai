@@ -25,7 +25,7 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
-| T-010 | Schema, migrations and database roles | R-TEN-01, R-TEN-02 | no | todo | 0 |
+| T-010 | Schema, migrations and database roles | R-TEN-01, R-TEN-02 | no | approved | 1 |
 | T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | todo | 0 |
 | T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | todo | 0 |
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | todo | 0 |
