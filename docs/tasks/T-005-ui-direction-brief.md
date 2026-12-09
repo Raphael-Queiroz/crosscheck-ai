@@ -1,6 +1,6 @@
 # T-005 — UI direction brief
 
-- **Status:** ready-for-review
+- **Status:** done
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** Claude Code
@@ -62,3 +62,5 @@ No questions. The open points below are decisions for the owner, not contradicti
 4. Per-page text cap: a page over the cap rejects the whole file, with the reason on screen.
 
 ## Review (reviewer)
+
+**Owner, 2026-12-08: approved**, with two changes made before merge: the answer footer says "free" ("gratuito") when the cost is zero, and section 1 lists the three required kinds of suggested question for each showcase (R-UI-02).

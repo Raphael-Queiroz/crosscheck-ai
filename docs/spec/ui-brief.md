@@ -17,7 +17,15 @@ Components come from shadcn/ui. Copy is in section 7; the wireframes use the Eng
 
 Every page has a header (logo, links to Demos, Try, Install, Quality, EN/PT switch) and a footer (link to the source code and to the case study). The demo sites replace the header with the fictional company's own header, so they look like a real customer's site.
 
-Each demo site shows three or four suggested questions in the widget, set in the tenant config: at least one answerable, one that must be refused, and one in the other language (R-UI-02).
+Each demo site shows three or four suggested questions in the widget, set in the tenant config (R-UI-02). Every set must include all three kinds below; the fourth question, if any, is another answerable one. Visitors see the questions without labels.
+
+| Kind | Clínica Serra Clara (documents in Portuguese) | Ridgeline Aero Maintenance (documents in English) |
+|---|---|---|
+| Answerable, in the documents' language | A question in Portuguese that the clinic's documents answer | A question in English that the FAA documents answer |
+| Must be refused | A question in Portuguese the documents do not cover, such as medication advice | A question in English the documents do not cover, such as whether a specific aircraft is airworthy |
+| In the other language, answerable | A question in English that the clinic's documents answer | A question in Portuguese that the FAA documents answer |
+
+The exact questions are written with the golden sets (M1), so each one is known to be answered or refused.
 
 ## 2. Widget states
 
@@ -84,7 +92,7 @@ Both steps are shown together, as a fixed list with one loading indicator (R-WID
 
 ### 2.4 Answered
 
-Each statement ends with the number of its sources. Source cards follow (section 3). Under the answer: time, tokens and cost (R-ABU-09).
+Each statement ends with the number of its sources. Source cards follow (section 3). Under the answer: time, tokens and cost (R-ABU-09). When the cost is zero, the footer says "free" instead of an amount (`widget.usage.free`).
 
 ```
 │ You: What are the opening hours?     │
@@ -103,7 +111,7 @@ Each statement ends with the number of its sources. Source cards follow (section
 │ ┌ 2 ─────────────────────────────┐   │
 │ │ …                               │  │
 │ └─────────────────────────────────┘  │
-│ 1.8 s · 3,160 tokens · $0.0000       │
+│ 1.8 s · 3,160 tokens · free          │
 ```
 
 ### 2.5 Partially verified
@@ -292,6 +300,7 @@ Pages follow the EN/PT switch. The widget follows the assistant's locale from `G
 | `widget.error` | Something went wrong. Your question was not answered. | Algo deu errado. Sua pergunta não foi respondida. |
 | `widget.retry` | Try again | Tentar de novo |
 | `widget.usage` | {seconds} s · {tokens} tokens · ${cost} | {seconds} s · {tokens} tokens · US$ {cost} |
+| `widget.usage.free` | {seconds} s · {tokens} tokens · free | {seconds} s · {tokens} tokens · gratuito |
 | `source.page` | page {page} | página {page} |
 | `source.revision` | Revision {revision} | Revisão {revision} |
 | `source.open` | Open PDF | Abrir PDF |
