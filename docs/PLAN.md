@@ -57,9 +57,12 @@ Done when: the first evaluation table (baseline) exists.
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | approved | 0 |
+| T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | approved | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
+
+Open minors from the T-028a review (2026-12-09), for the next task that touches `app/eval.py`: (1) `render_markdown` also leaves out the item-interval line when the value is `None`, which the spec did not name; (2) `test_build_judge_messages_and_render_markdown_edge_cases` is a unit test inside `tests/test_eval_runner_db.py`; move its `0 s` case to `tests/test_eval_unit.py`.
 
 Owner decision (2026-12-09) after T-021: `free-openrouter-muse` is not added now (small test, +50 calls per day, no third model before the baseline). The decision comes back in T-029 with the baseline numbers. `LLM_SLOTS` stays `free-gemini`, `free-groq`, `paid-gemini`; `GLOBAL_LLM_CALLS_PER_DAY` stays 410. Values set (D-022): `LLM_SLOT_COOLDOWN_SECONDS` = 60, `LLM_REQUEST_TIMEOUT_SECONDS` = 10, `EMBED_PAID_PRICE_IN` = 0.15; written to the local `.env` by the orchestrator. The API container does not receive the provider keys yet (`docker-compose.yml` lists its variables one by one); the first task that calls the provider layer inside the API adds them.
 

@@ -11,6 +11,7 @@ from app import eval as eval_mod
 from app.answer import Answer, AnswerResult
 from app.eval import (
     AI_JUDGING_NOTICE,
+    JUDGE_SYSTEM_PROMPT,
     EvalSettings,
     _load_tenant_config,
     build_judge_messages,
@@ -303,19 +304,87 @@ def test_summarize_and_render_markdown_handle_empty_and_zero_denominators():
 
 
 def test_build_judge_messages_encodes_json_data_without_escaping_portuguese():
+    citations = [
+        {
+            "title": "Guia do Paciente",
+            "page": 8,
+            "quote": "Objetos esquecidos são guardados na recepção por 30 dias.",
+            "url": "/v1/documents/x/file?t=secret#page=8",
+            "number": 1,
+        },
+        {"title": "Guia do Paciente", "page": 9, "quote": "Depois de 30 dias, são doados."},
+    ]
     messages = build_judge_messages(
         "Qual é o endereço da clínica?",
         "Rua das Quaresmeiras, 410.",
         "Fica na Rua das Quaresmeiras, 410.\nBairro Jardim Serrano.",
+        citations,
     )
     assert [msg["role"] for msg in messages] == ["system", "user"]
+    assert messages[0]["content"] == JUDGE_SYSTEM_PROMPT
     assert "Qual é o endereço da clínica?" in messages[1]["content"]
+    assert "recepção" in messages[1]["content"]
     parsed = json.loads(messages[1]["content"])
+    assert list(parsed) == ["question", "reference_answer", "candidate_answer", "citations"]
     assert parsed == {
         "question": "Qual é o endereço da clínica?",
         "reference_answer": "Rua das Quaresmeiras, 410.",
         "candidate_answer": "Fica na Rua das Quaresmeiras, 410.\nBairro Jardim Serrano.",
+        # D-029: title, page and quote only, in the order given; other keys are left out.
+        "citations": [
+            {
+                "title": "Guia do Paciente",
+                "page": 8,
+                "quote": "Objetos esquecidos são guardados na recepção por 30 dias.",
+            },
+            {"title": "Guia do Paciente", "page": 9, "quote": "Depois de 30 dias, são doados."},
+        ],
     }
+    assert "secret" not in messages[1]["content"]
+
+    empty = json.loads(build_judge_messages("q", "r", "c", [])[1]["content"])
+    assert empty["citations"] == []
+
+
+EXTRA_DETAIL_RULE = (
+    "Extra details: A detail that is not in the reference answer is acceptable only if one "
+    "of the citations supports it and it does not contradict the reference answer. An extra "
+    "detail that no citation supports makes the answer incorrect."
+)
+
+
+def test_judge_prompt_names_citations_and_extra_detail_rule():
+    # D-029 / R-EVL-05: the judge sees four data fields and the extra-detail rule.
+    opening = JUDGE_SYSTEM_PROMPT.split("EVALUATION RUBRIC", 1)[0]
+    for field in ('"question"', '"reference_answer"', '"candidate_answer"', '"citations"'):
+        assert field in opening, field
+    assert "three fields" not in JUDGE_SYSTEM_PROMPT
+    assert EXTRA_DETAIL_RULE in JUDGE_SYSTEM_PROMPT.splitlines()
+    rubric = JUDGE_SYSTEM_PROMPT.split("EVALUATION RUBRIC", 1)[1]
+    assert EXTRA_DETAIL_RULE in rubric
+
+
+def test_render_markdown_shows_item_interval_when_recorded():
+    summary = summarize([], short_quote_chars=20)
+    meta = {
+        "tenant": "aviation",
+        "date": "2026-12-10",
+        "answer_models": [],
+        "embedding_model": "gemini-embedding-001",
+        "golden_version": "abcdef012345",
+        "items": 50,
+        "limit": None,
+        "item_interval_seconds": 20.0,
+    }
+    lines = render_markdown(meta, summary).splitlines()
+    items_at = lines.index("- **Items:** 50")
+    assert lines[items_at + 1] == "- **Item interval:** 20 s"
+
+    meta["item_interval_seconds"] = 0.5
+    assert "- **Item interval:** 0.5 s" in render_markdown(meta, summary).splitlines()
+
+    del meta["item_interval_seconds"]
+    assert "Item interval" not in render_markdown(meta, summary)
 
 
 def test_parse_verdict_is_strict():
