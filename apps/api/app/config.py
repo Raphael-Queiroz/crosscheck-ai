@@ -6,15 +6,42 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
-class Settings(BaseSettings):
+class IndexingSettings(BaseSettings):
+    """Chunking and file-storage settings shared by the API and seed (D-027)."""
+
+    chunk_chars: int = 1000
+    chunk_overlap: int = 150
+    data_dir: Path = Path("/data")
+
+    @field_validator("data_dir", mode="before")
+    @classmethod
+    def data_dir_not_blank(cls, value: object) -> object:
+        # A blank value or Path("") would silently mean the working directory.
+        if isinstance(value, str | Path) and str(value).strip() in ("", "."):
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("chunk_chars")
+    @classmethod
+    def positive_chunk_chars(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("must be positive")
+        return value
+
+    @model_validator(mode="after")
+    def valid_chunk_overlap(self) -> Self:
+        if self.chunk_overlap < 0 or self.chunk_overlap >= self.chunk_chars:
+            raise ValueError("chunk_overlap must be >= 0 and < chunk_chars")
+        return self
+
+
+class Settings(IndexingSettings):
     """Configuration read from environment variables."""
 
     database_url: str
     session_secret: str
     turnstile_secret: str
     visitor_token_ttl_hours: int
-    chunk_chars: int = 1000
-    chunk_overlap: int = 150
     retrieval_top_k: int = 8
     retrieval_candidates: int = 30
     retrieval_rrf_k: int = 60
@@ -22,7 +49,6 @@ class Settings(BaseSettings):
         default=None, ge=-1.0, le=1.0, allow_inf_nan=False
     )
     question_max_chars: int = 500
-    data_dir: Path = Path("/data")
 
     @field_validator("retrieval_min_similarity", mode="before")
     @classmethod
@@ -31,14 +57,6 @@ class Settings(BaseSettings):
             raise ValueError("must be a number")
         if isinstance(value, str) and not value.strip():
             return None
-        return value
-
-    @field_validator("data_dir", mode="before")
-    @classmethod
-    def data_dir_not_blank(cls, value: object) -> object:
-        # A blank value or Path("") would silently mean the working directory.
-        if isinstance(value, str | Path) and str(value).strip() in ("", "."):
-            raise ValueError("must not be blank")
         return value
 
     @field_validator("session_secret", "turnstile_secret")
@@ -51,7 +69,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "visitor_token_ttl_hours",
-        "chunk_chars",
         "retrieval_top_k",
         "retrieval_candidates",
         "retrieval_rrf_k",
@@ -62,12 +79,6 @@ class Settings(BaseSettings):
         if value <= 0:
             raise ValueError("must be positive")
         return value
-
-    @model_validator(mode="after")
-    def valid_chunk_overlap(self) -> Self:
-        if self.chunk_overlap < 0 or self.chunk_overlap >= self.chunk_chars:
-            raise ValueError("chunk_overlap must be >= 0 and < chunk_chars")
-        return self
 
 
 @lru_cache

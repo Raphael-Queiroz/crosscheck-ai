@@ -1,6 +1,6 @@
 # T-027 — Seed command
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -109,5 +109,52 @@ Nothing is hard-coded except the D-027 layout constants: page size, margins, fon
 **Writer's answers (2026-12-09).** 1: (a), then changed by the owner to one shared definition (`IndexingSettings`, D-027 point 8). 2: (a). Spec items 1 and 2 updated. The owner also renamed the aviation tenant, set the public keys and notices (D-027 point 9) and asked for `--retry-failed` (D-027 point 4).
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/pyproject.toml`, `apps/api/uv.lock` — declares `pyyaml>=6.0.4` (MIT, already present transitively via `uvicorn[standard]`) as a direct dependency of `api`, verified clean with `uv lock --check` and `uv sync --locked`.
+- `apps/api/app/config.py` — extracts `IndexingSettings(BaseSettings)` holding `chunk_chars`, `chunk_overlap`, and `data_dir` with their validators (`data_dir_not_blank`, `positive_chunk_chars`, `valid_chunk_overlap`); `Settings` now subclasses `IndexingSettings`, keeping all API fields and defaults identical.
+- `apps/api/app/seed.py` — implements `SeedError`, `DocumentEstimate`, `Estimate`, `SeedReport`, deterministic clinic PDF builder `build_clinic_pdfs` (D-027 point 3 layout constants at module top, Helvetica WinAnsi widths from `pypdf._codecs.core_font_metrics`, word-boundary wrapping without hyphenation, `#` stripped, `- ` converted to `• `, page-count and single-page line-limit checks, atomic writes), `fetch_file` (`urllib` with `app.providers.USER_AGENT`, HTTP/HTTPS scheme check, atomic `.part` rename), pre-DB verification (`_prepare_seed`: YAML validation, cache-preserving download + SHA-256/byte-count/page-count checks, clinic PDF build, `check_golden_file` on every tenant before any DB write), `estimate_seed` (totals and per-document costs summing to `cost_usd`, no DB/provider calls), `run_seed` (inspects existing seed documents before writing; refuses `failed`/`processing` seed documents unless `retry_failed=True`; upserts tenants and resets only stopped seed documents via maintenance role; registers missing documents via `add_document`; drives `Ingestor.run_once`; raises `SeedError` if any seed document fails), and `main` CLI (`python -m app.seed [--estimate | --retry-failed] [--data-dir PATH] [--cache-dir PATH]`, using `IndexingSettings()` only in `--estimate` with `EMBED_PAID_PRICE_IN`, and redacting DB URLs, passwords, and provider API keys from any error output).
+- `AGENTS.md` — adds the `--estimate` and paid `--data-dir ../../data` rows for `python -m app.seed` to section 8.
+- `apps/api/tests/test_seed_unit.py` — 30 unit tests covering clinic PDF line-limit boundary (52 vs 53), page-count mismatch atomicity, Markdown/WinAnsi handling, YAML validation, manifest byte/page/hash/no-text checks, `fetch_file` `User-Agent`/atomic write/cleanup/redirect checks, `IndexingSettings`, `estimate_seed` rounding/zero-price/cache reuse, and `--estimate`/secret-redaction CLI paths.
+- `apps/api/tests/test_seed_db.py` — 4 Postgres tests using the real `db` fixture (no fake database) covering `SeedReport.ready == 7` on both runs and pre-existing `pending` handling, ingestion failure raising `SeedError` + `--retry-failed` recovery, isolation of unrelated sandbox `failed`/`processing` documents under `--retry-failed`, and full `main()` execution against Postgres without leaking credentials.
+
+**Verification output.**
+- `Set-Location apps/api; uv lock --check; uv sync --locked; uv run ruff check .; uv run ruff format --check .` (exit 0):
+  ```
+  Resolved 37 packages in 0.65ms
+  Resolved 37 packages in 0.83ms
+  Checked 34 packages in 4ms
+  All checks passed!
+  57 files already formatted
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_seed.py tests/test_seed_db.py --collect-only` (exit 0):
+  ```
+  ========================= 20 tests collected in 0.55s =========================
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_seed_unit.py tests/test_seed.py::<5 non-DB acceptance tests> <all other non-DB test modules>` (exit 0):
+  ```
+  tests\test_seed_unit.py ..............................                   [  5%]
+  tests\test_seed.py .....                                                 [  6%]
+  ...
+  tests\test_isolation.py .....                                            [ 94%]
+  tests\test_ingest_unit.py .................................              [100%]
+  ======================= 579 passed, 1 warning in 6.03s ========================
+  ```
+  Includes all 5 non-DB acceptance tests in `tests/test_seed.py` (clinic PDF page counts + 50/50 `clinic.jsonl` `golden_check`, no Markdown marks, byte determinism, source-page overflow error, `IndexingSettings` hierarchy/validation) and `tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials` and `tests/test_env_example.py`.
+- `Set-Location apps/api; uv run --env-file ../../.env pytest tests/test_seed.py -v` (exit 1 in headless sandbox):
+  ```
+  error: Failed to read environment file `../../.env`: Acesso negado. (os error 5)
+  ```
+  Database-backed tests (`tests/test_seed.py` DB tests and `tests/test_seed_db.py`) cannot run inside the headless sandbox because `.env` is denied; left for the reviewer to run with Postgres up (`docker compose up -d db`).
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- **Bug in committed acceptance test fixture (`apps/api/tests/test_seed.py:48`):** `tree(tmp_path)` calls `write_pdf(tmp_path / "src" / f"{slug}.pdf", pages)` without creating `tmp_path / "src"`, and `apps/api/tests/pdf_fixtures.py:50` calls `path.write_bytes(...)` without creating parent directories. Every test in `tests/test_seed.py` that uses `tree` will fail with `FileNotFoundError` until `(tmp_path / "src").mkdir()` is added in `tests/test_seed.py` (or `path.parent.mkdir(parents=True, exist_ok=True)` in `tests/pdf_fixtures.py`). Per `AGENTS.md` section 4, neither `tests/test_seed.py` nor `tests/pdf_fixtures.py` was modified.
+- `uv add pyyaml` failed in the headless sandbox with `os error 5` when creating a random temp file directly inside `apps/api/`, so `pyyaml>=6.0.4` was added directly to `apps/api/pyproject.toml` and `apps/api/uv.lock` (where `pyyaml==6.0.4` was already locked transitively under `uvicorn[standard]`) and verified with `uv lock --check` and `uv sync --locked` (both exit 0).
+- `estimate_seed` computes `cost_usd = (characters // 4) * price_in / 1_000_000` and allocates `by_document[slug]` proportionally by chunk character count (`cost_usd * doc_chars / total_chars`) so `sum(by_document.values())` matches `cost_usd` within float precision rather than drifting by up to `N - 1` tokens of integer floor truncation across documents.
+- `app/seed.py` reads the standard Adobe Type 1 Helvetica metrics from `pypdf._codecs.core_font_metrics.CORE_FONT_METRICS["Helvetica"]` (shipped with `pypdf`, locked in `uv.lock`) to avoid hard-coding 200+ glyph widths.
+- Real `--estimate` and paid `seed` were not run, per Verification instructions. No acceptance tests, `Ingestor`, `golden_check`, golden sets, sources, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-027-seed` for the orchestrator to commit.
 
 ## Review (reviewer)

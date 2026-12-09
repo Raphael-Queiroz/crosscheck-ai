@@ -96,6 +96,8 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/api` | `uv run python -m app.migrate` | Apply migrations |
 | `apps/api` | `uv run python -m app.ingest reembed <tenant-slug>` | Re-embed all chunks of a tenant (`R-ING-05`) |
 | `apps/api` | `uv run python -m app.golden_check ../../eval/golden/<tenant>.jsonl --pdf-dir <dir>` | Check a golden set (`R-EVL-02`) |
+| `apps/api` | `uv run --env-file ../../.env python -m app.seed --estimate` | Prepare showcase PDFs, run `golden_check`, and estimate paid indexing cost (`R-ING-06`, D-027; downloads ~123 MB from faa.gov, US$ 0, touches no database) |
+| `apps/api` | `uv run --env-file ../../.env python -m app.seed --data-dir ../../data` | **Paid** — seed both showcase tenants and index on the paid embedding key (`R-ING-06`, D-017; on Windows `DATA_DIR` comes from `--data-dir`; orchestrator runs only after the owner approves `--estimate`; pass `--retry-failed` to retry failed/processing documents) |
 | `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env pytest`) |
 | `apps/api` | `CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py` | Live answer-contract tests on free slots only (`R-ANS-08`, `R-LNG-01`; on Windows set `CROSSCHECK_LIVE_TESTS=1` first; ~4 to 8 calls, US$ 0; not run by CI) |
 | `apps/web` | `npm ci` | Install dependencies |
