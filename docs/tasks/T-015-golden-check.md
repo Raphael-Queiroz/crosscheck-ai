@@ -1,6 +1,6 @@
 # T-015 — Golden-set verification script
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
@@ -136,3 +136,84 @@ No questions.
 - Unstaged changes are left on `feat/T-015-golden-check` for the orchestrator to run `uv lock`, `uv sync --locked`, commit, and review.
 
 ## Review (reviewer)
+
+Reviewed from `git diff main...HEAD` (commits `724c23a`, `cb8abf8`, `f2f0852`). `git diff 724c23a HEAD -- apps/api/tests/test_golden_check.py apps/api/tests/pdf_fixtures.py` is empty: the acceptance tests and fixture are unchanged.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-EVL-02` | pass | Each answerable source with a valid slug, page and quote is looked up: PDF at `<dir>/<slug>.pdf` (`apps/api/app/golden_check.py:60`), page past the end (`:170`), `normalize(quote)` substring of the normalized page text (`:175`). Each PDF is extracted once per run through `pdf_cache` (`:56-69`; unit test `test_each_pdf_is_extracted_once_per_run`). Every problem is collected and printed, then a summary line, exit `1` when there is any problem (`:209-214`). CLI probe: a quote on the wrong page gives `q2: source #1: quote not found on manual page 1` and exit 1; the good file gives `Summary: 2 items, 1 sources checked, 0 problems` and exit 0; a missing golden file or PDF directory gives a stderr message and exit 2. No page text in the output (probe page marker `SECRETMARK` absent; unit test `test_output_prints_no_page_text_on_mismatch`). `normalize` is whitespace collapse, strip, `casefold()` only (`apps/api/app/text.py:3`); a decomposed `c` + U+0327 does not match the composed `ç` on the page (probe `q8`), so there is no Unicode normalization. `extract_pages` is one string per page in file order, `""` when empty (`apps/api/app/pdf.py:8-9`). |
+| `R-EVL-01` (file validation only) | pass | UTF-8, blank lines skipped, line numbers counted from 1 including blank lines (`golden_check.py:53-80`; unit test `test_blank_lines_are_counted_in_line_numbers`). Not JSON / not an object reported by `line N` (`:81-89`). `id` non-empty string and unique, otherwise labelled `line N` (`:91-100`). `question`, `reference_answer` (`:102-104`), `language` (`:106-108`), `type` (`:110-115`), `answerable` boolean and `false` exactly for `unanswerable` (`:117-127`), `sources` list, empty/non-empty by `answerable` (`:129-137`), each source's `document_slug`, `page` integer ≥ 1 and not bool (`:152`), `supporting_quote` (`:157`). Probe: `page` `2.0` rejected, `page` `10**30` reported past the last page, `NaN` values and `null` / string lines reported, not crashed. All 37 acceptance tests pass. |
+
+**Commands run by the reviewer.** From `apps/api`, on `feat/T-015-golden-check`.
+
+- `uv sync --locked`
+  ```
+  Resolved 37 packages in 0.77ms
+  Checked 34 packages in 3ms
+  ```
+- `uv run ruff check .`
+  ```
+  All checks passed!
+  ```
+- `uv run ruff format --check .`
+  ```
+  22 files already formatted
+  ```
+- Full suite against a throwaway `pgvector/pgvector:0.8.7-pg18` container on `127.0.0.1:55432` (test credentials only), `uv run pytest`
+  ```
+  tests\test_env_example.py .                                              [  0%]
+  tests\test_golden_check.py .....................................         [ 18%]
+  tests\test_golden_check_unit.py ...............................          [ 32%]
+  tests\test_health.py ..                                                  [ 33%]
+  tests\test_isolation.py ................................................ [ 56%]
+  ..                                                                       [ 57%]
+  tests\test_migrate.py ......................                             [ 68%]
+  tests\test_schema.py .............                                       [ 74%]
+  tests\test_visitors.py ................................................. [ 97%]
+  .....                                                                    [100%]
+  ======================= 210 passed, 1 warning in 7.26s ========================
+  ```
+  (The warning is an existing `opentelemetry._logs` deprecation inside FastAPI.)
+- `uv run python -m app.golden_check <probe>/good.jsonl --pdf-dir <probe>/pdfs` (PDF built with `tests/pdf_fixtures.py`)
+  ```
+  Summary: 2 items, 1 sources checked, 0 problems
+  exit=0
+  ```
+- Same command on `<probe>/bad.jsonl` (13 lines: wrong page, garbage and truncated PDFs, float and huge pages, decomposed Unicode, `NaN`, `null`, a string line)
+  ```
+  q2: source #1: quote not found on manual page 1
+  q3: source #1: could not read garbage.pdf (PdfStreamError: Stream has ended unexpectedly)
+  q4: source #1: could not read truncated.pdf (PdfStreamError: Stream has ended unexpectedly)
+  q6: source #1 'page' must be an integer >= 1
+  q7: source #1: manual page 1000000000000000000000000000000 is past the last page (3)
+  q8: source #1: quote not found on manual page 3
+  line 9: expected a JSON object
+  q9: 'question' must be a non-empty string
+  ...
+  line 11: expected a JSON object
+  line 12: expected a JSON object
+  Summary: 13 items, 8 sources checked, 15 problems
+  exit=1
+  ```
+- Missing golden file, then missing PDF directory
+  ```
+  Golden file does not exist: ...\case\nope.jsonl
+  exit=2
+  PDF directory does not exist: ...\case\nodir
+  exit=2
+  ```
+- Robustness probes: a line with a 5000-digit integer, a line with 100000 nested arrays, and 300 PDFs with 5 random bytes changed each.
+  ```
+  ValueError: Exceeds the limit (4300 digits) for integer string conversion ...   exit=1, traceback, no summary
+  RecursionError: maximum recursion depth exceeded while decoding a JSON array ... exit=1, traceback, no summary
+  {'ok': 162, 'caught:PdfReadError': 116, 'caught:PdfStreamError': 21, 'UNCAUGHT:TypeError': 1}
+  ```
+
+**Findings.**
+- `minor` — An input that makes the parser raise something other than the caught exception types ends the run with a traceback: `json.loads` raising `ValueError` (integer over 4300 digits) or `RecursionError` (deep nesting) is not caught (`golden_check.py:81-85` catches only `JSONDecodeError`), and one of 300 fuzzed PDFs raised `TypeError` from `pypdf`, which `:66` does not catch. The exit code is still non-zero, so no mismatch passes silently, but the remaining problems and the summary are not printed. The inputs are pathological for a curated golden set and a hash-pinned PDF; catching `ValueError`/`RecursionError` per line and `Exception` per PDF would turn them into reported problems.
+- `minor` — Two checks are stricter than the spec, and the Handoff names only the second: an `id` of only whitespace is rejected (spec: "non-empty string", `golden_check.py:92`), and `document_slug` containing `/`, `\`, `:`, NUL, or equal to `.`/`..` is rejected (`:19-28`). Both are reasonable (the slug rule keeps lookups inside `--pdf-dir`); the writer may want to record them in the spec.
+- `minor` — `pypdf` logs warnings such as `invalid pdf header` and `EOF marker not found` to stderr for a corrupt PDF, before the problem lines. They contain no page text; noise only.
+
+No unrelated changes (the `docs/PLAN.md` and T-012 status lines come from the writer's commit `724c23a`), no secrets, no hard-coded limits, no dependency other than `pypdf` 7.3.1 (BSD-3-Clause, no transitive packages added to `uv.lock`). The lock file deviation in the Handoff was resolved by the orchestrator in `f2f0852`; `uv sync --locked` passes. The 31 added unit tests cover the new branches (path-traversal slugs, corrupt PDF, single extraction, line numbering, usage errors).
+
+**Verdict.** approved
