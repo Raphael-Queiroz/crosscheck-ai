@@ -44,8 +44,8 @@ class Slot(BaseModel):
     model: str = Field(min_length=1)
     api_key_env: str = Field(min_length=1)
     paid: bool
-    price_in: float = Field(ge=0)
-    price_out: float = Field(ge=0)
+    price_in: float = Field(ge=0, allow_inf_nan=False)
+    price_out: float = Field(ge=0, allow_inf_nan=False)
     reasoning_params: dict[str, Any] = Field(default_factory=dict)
     max_output_tokens: int | None = Field(default=None, gt=0)
 
@@ -72,16 +72,16 @@ class ProviderSettings(BaseSettings):
 
     llm_slots: list[Slot]
     llm_pin_slot: str | None = None
-    llm_slot_cooldown_seconds: float = Field(gt=0)
-    llm_request_timeout_seconds: float = Field(gt=0)
+    llm_slot_cooldown_seconds: float = Field(gt=0, allow_inf_nan=False)
+    llm_request_timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
     answer_max_output_tokens: int = Field(600, gt=0)
-    paid_daily_cap_usd: float = Field(0.50, ge=0)
-    paid_max_request_usd: float = Field(0.01, ge=0)
+    paid_daily_cap_usd: float = Field(0.50, ge=0, allow_inf_nan=False)
+    paid_max_request_usd: float = Field(0.01, ge=0, allow_inf_nan=False)
     embed_base_url: str = Field(min_length=1)
     embed_model: str = Field(min_length=1)
     embed_dim: int = Field(768, gt=0)
     embed_batch_size: int = Field(50, ge=1, le=100)
-    embed_paid_price_in: float = Field(ge=0)
+    embed_paid_price_in: float = Field(ge=0, allow_inf_nan=False)
     embed_free_texts_per_minute: int = Field(90, ge=0)
     global_embed_calls_per_day: int = Field(700, ge=0)
 
@@ -139,6 +139,8 @@ def urllib_transport(url: str, headers: dict[str, str], body: dict, timeout: flo
             raw = error.read() or b""
         except (OSError, http.client.HTTPException):
             raw = b""
+        finally:
+            error.close()
         return HttpResponse(error.code, lowered, raw)
     except (OSError, http.client.HTTPException) as error:
         # Only the error type: the message may echo request details, never the key.
@@ -276,6 +278,16 @@ def _estimate_tokens(texts: list[str]) -> int:
     return math.ceil(sum(len(text) for text in texts) / CHARS_PER_TOKEN)
 
 
+def _token_counts(usage: object, *names: str) -> tuple[int, ...] | None:
+    """Reported token counts, or None when usage is missing or not plain non-negative ints."""
+    if not isinstance(usage, dict):
+        return None
+    values = tuple(usage.get(name) for name in names)
+    if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in values):
+        return values
+    return None
+
+
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -299,7 +311,7 @@ def _reported_wait_seconds(response: HttpResponse, text: str) -> list[float]:
             sum(float(n) * _UNIT_SECONDS[unit] for n, unit in _GROQ_PART.findall(match.group(1)))
         )
     waits.extend(float(seconds) for seconds in _GOOGLE_DELAY.findall(text))
-    return [wait for wait in waits if wait > 0]
+    return [wait for wait in waits if math.isfinite(wait) and wait > 0]
 
 
 # --- The layer ------------------------------------------------------------------------------
@@ -344,11 +356,13 @@ class ProviderLayer:
         text = response.body.decode("utf-8", "replace").lower()
         if not any(marker in text for marker in _DAILY_MARKERS):
             return cooldown_end
+        reset = _day_start(now) + timedelta(days=1)
         waits = _reported_wait_seconds(response, text)
         if waits:
-            reset = now + timedelta(seconds=max(waits))
-        else:
-            reset = _day_start(now) + timedelta(days=1)
+            try:
+                reset = now + timedelta(seconds=max(waits))
+            except OverflowError:
+                pass  # an absurd reported wait: fall back to 00:00 UTC
         return max(reset, cooldown_end)
 
     def _caps(self) -> tuple[int, int]:
@@ -435,37 +449,38 @@ class ProviderLayer:
             )
         except TransportError as error:
             logger.warning("slot %s: no answer (%s)", slot.name, error)
-            self._rest(slot, self._cooldown_end(now))
             release()
+            self._rest(slot, self._cooldown_end(self.now()))
             return None, FAILURE
         latency_ms = round((time.monotonic() - started) * 1000)
+        # Rests start when the call ended; spend stays on the day of its reservation (now).
+        ended = self.now()
 
         if response.status == 429:
             logger.warning("slot %s: rate limited", slot.name)
-            self._rest(slot, self._rate_limit_end(response, now))
             release()
+            self._rest(slot, self._rate_limit_end(response, ended))
             return None, LIMIT
         if response.status >= 500:
             logger.warning("slot %s: HTTP %s", slot.name, response.status)
-            self._rest(slot, self._cooldown_end(now))
             release()
+            self._rest(slot, self._cooldown_end(ended))
             return None, FAILURE
-        content, usage = None, {}
+        content, usage = None, None
         if response.status == 200:
             try:
                 data = json.loads(response.body)
                 content = data["choices"][0]["message"]["content"]
-                usage = data.get("usage") or {}
-            except (ValueError, KeyError, IndexError, TypeError):
+                usage = data.get("usage")
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 content = None
         if not isinstance(content, str):
             logger.warning("slot %s: unusable answer, HTTP %s", slot.name, response.status)
             release()
             return None, FAILURE
 
-        tokens_in, tokens_out = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        if not (isinstance(tokens_in, int) and isinstance(tokens_out, int)):
-            tokens_in = tokens_out = None
+        counts = _token_counts(usage, "prompt_tokens", "completion_tokens")
+        tokens_in, tokens_out = counts if counts else (None, None)
         cost = 0
         if slot.paid:
             cost = reserved
@@ -523,6 +538,9 @@ class ProviderLayer:
         except (_Unavailable, TransportError) as error:
             self.store.adjust_paid(-reserved, now)
             raise ProviderError("paid embedding request failed") from error
+        except ProviderError:
+            self.store.adjust_paid(-reserved, now)
+            raise
         cost = reserved
         if tokens is not None:
             cost = _micro(tokens * self.settings.embed_paid_price_in)
@@ -545,9 +563,10 @@ class ProviderLayer:
             data = json.loads(response.body)
             items = sorted(data["data"], key=lambda item: item["index"])
             vectors = [[float(value) for value in item["embedding"]] for item in items]
-        except (ValueError, KeyError, TypeError) as error:
+            usage = data.get("usage")
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise ProviderError("unreadable embedding response") from error
         if len(vectors) != len(texts) or any(len(v) != settings.embed_dim for v in vectors):
             raise ProviderError("embedding response has the wrong count or size")
-        tokens = (data.get("usage") or {}).get("prompt_tokens")
-        return vectors, tokens if isinstance(tokens, int) else None
+        counts = _token_counts(usage, "prompt_tokens")
+        return vectors, counts[0] if counts else None

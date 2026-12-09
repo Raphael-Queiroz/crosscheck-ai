@@ -1,6 +1,6 @@
 # T-021 — Provider layer: slots, rotation, cooldown, paid caps, embeddings
 
-- **Status:** changes-requested
+- **Status:** ready-for-review (round 2: review the "Rework round 1" part of the Handoff, then append a "Round 2" part to the Review section)
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -128,6 +128,25 @@ Third-provider smoke (orchestrator, `--max-paid 0`): `Paid-key requests sent: 0 
 - Daily-quota detection reads the error text (`per day`, `perday`, `daily`). Formats come from the providers' documented errors, not from a real exhausted quota.
 - Paid calls in this task: none.
 
+
+**Rework round 1 (answers the AGY review, round 1).**
+- `blocker` paid embedding reservation leak: `_paid_embed` now releases the reservation on every failure, including `ProviderError` from HTTP 4xx, unreadable JSON and wrong count or size. Test: `test_every_failed_paid_embedding_releases_its_reservation` (400, 401, bad JSON, wrong size).
+- `major` rest from pre-call time: `_attempt` keeps the pre-call `now` only for spend (reservation, release and correction stay on one UTC day) and starts every rest from `self.now()` after the call ended. Test: `test_rest_starts_when_a_slow_call_ends_and_the_paid_slot_takes_over` (timeout and slow 503 lasting the whole cooldown: full rest, paid fallback used).
+- `major` malformed usage and absurd waits: `_token_counts` accepts only a dict whose counts are non-negative ints that are not bool, otherwise usage counts as missing and the paid call keeps its reserved estimate (answers and embeddings); waits must be finite, and a wait too large for a date falls back to 00:00 UTC; every failure path releases the paid reservation before computing the rest. Tests: `test_malformed_usage_keeps_the_reserved_estimate` (string, list, bool, negative), `test_malformed_embedding_usage_keeps_the_reserved_estimate`, `test_absurd_reported_wait_falls_back_to_midnight_and_releases_the_reservation` (inf, nan, 1e20).
+- `minor` infinite floats: every float setting and slot price has `allow_inf_nan=False`. Tests: `test_infinite_settings_are_refused`, `test_infinite_slot_price_is_refused`.
+- `minor` `HTTPError` is closed after its body is read; free-key `TransportError` fallback now has `test_question_embedding_moves_to_the_paid_key_when_the_free_key_gives_no_answer`.
+- Not changed: rest state keyed by slot name (Stage 1 never sets a tenant profile, `R-LLM-06`; noted for Stage 2), and a free-slot failure followed by a paid-cap block stays `error`, as the spec's outcome rule says.
+- The new tests were run against the round-1 module first: 18 of them failed there, so they reproduce the findings.
+
+Verification after rework, from `apps/api` with Postgres up:
+```
+$ uv run --env-file ../../.env pytest -q
+390 passed, 1 warning in 7.77s
+$ uv run ruff check .
+All checks passed!
+$ uv run ruff format --check .
+30 files already formatted
+```
 
 ## Review (reviewer)
 
