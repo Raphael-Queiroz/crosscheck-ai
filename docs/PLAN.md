@@ -93,7 +93,7 @@ Open minors from the T-028 review (2026-12-09), for the next task that touches `
 
 Owner (2026-12-09), after the first T-029 run aborted at its first item (`text search configuration "public.hybrid_search" does not exist`: the local database had migrations 0001 and 0002 only; `0003_search.sql` was applied with `python -m app.migrate`, documents and the 5,036 chunks unchanged, no paid spend): `seed` and `eval run` must stop at the start, with a clear message, when a migration is pending. For the next task that touches either command.
 
-T-029 runs (owner, 2026-12-09): aviation ran on 2026-12-09 with `EVAL_ITEM_INTERVAL_SECONDS` = 4; 10 items have no `judge-groq` verdict (Groq per-minute limit shared with `free-groq`). Clinic runs on 2026-12-10 with `EVAL_ITEM_INTERVAL_SECONDS` = 20, set for that run only (the code default stays 4). The owner decides after the clinic result whether aviation runs again at 20 s; no threshold is proposed and the baseline is not closed before that. Reports show answer correct both by the rule (an unavailable judge counts as wrong) and among items with a defined result (undue refusals count as wrong): aviation 18/30 and 18/22. For the next task that touches `app/eval.py`: record the item interval in the result's `meta`.
+T-029 runs (owner, 2026-12-09): aviation ran on 2026-12-09 with `EVAL_ITEM_INTERVAL_SECONDS` = 4; 10 items have no `judge-groq` verdict (Groq per-minute limit shared with `free-groq`). Clinic ran on 2026-12-09 (owner moved it up) with `EVAL_ITEM_INTERVAL_SECONDS` = 20, set for that run only (the code default stays 4). The owner decides after the clinic result whether aviation runs again at 20 s; no threshold is proposed and the baseline is not closed before that. Reports show answer correct both by the rule (an unavailable judge counts as wrong) and among items with a defined result (undue refusals count as wrong): aviation 18/30 and 18/22; clinic 22/30 and 22/27. For the next task that touches `app/eval.py`: record the item interval in the result's `meta`.
 
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 
@@ -105,6 +105,7 @@ Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing 
 | 2026-12-09 | T-027a | Two diagnostic embedding calls (1 sentence; first 14 chunks of `guia-do-paciente`) | 0.0004 | 0.0075 |
 | 2026-12-09 | T-027 | Paid seed with `--retry-failed`: 8 documents ready, 5,036 chunks (estimate US$ 0.1622; recorded by the counter) | 0.1623 | 0.1698 |
 | 2026-12-09 | T-029 | Baseline evaluation, aviation (50 items): `judge-gemini` and 22 answers on `paid-gemini` while the free slots rested (estimate: typical US$ 0.05 for both tenants, worst US$ 0.17) | 0.0337 | 0.2035 |
+| 2026-12-09 | T-029 | Baseline evaluation, clinic (50 items, 20 s interval): `judge-gemini` only, no paid answers | 0.0110 | 0.2145 |
 
 ## M3 — Experience
 
