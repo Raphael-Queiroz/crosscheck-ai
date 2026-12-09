@@ -1,0 +1,79 @@
+# T-010 — Schema, migrations and database roles
+
+- **Status:** in-progress (spec check)
+- **Milestone:** M1
+- **Critical:** no
+- **Implementer:** AGY
+- **Reviewer:** Claude Code
+- **Branch:** `feat/T-010-schema-migrations`
+- **Rework rounds:** 0
+
+## Spec (writer)
+
+**Goal.** The database has every table of the data model, owned by a role the application cannot use, and a migration command builds it from an empty database. CI runs the tests against a real Postgres.
+
+**Requirements covered.**
+- `R-TEN-01` — the first half only: every row of tenant data carries `tenant_id`. Row-level security is T-011.
+- `R-TEN-02` — the first half only: the application role does not own the tables. "No tenant row visible without a tenant" is T-011.
+
+**Read first.** `docs/spec/architecture.md` sections 1, 3, 4 and 9 (`EMBED_DIM`). Existing files: `apps/api/app/config.py`, `apps/api/app/db.py`, `apps/api/Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/ci.yml`, and the acceptance tests below, including `apps/api/tests/conftest.py`.
+
+**Which tables carry `tenant_id`.** Architecture section 3 says "all tables except `usage_counter` and `block_log`", but its own rows say `visitor` is not tenant-scoped and `tenant` is scoped by its `id`. The rows win: `document`, `chunk`, `conversation` and `message` carry `tenant_id uuid not null`; `tenant` uses `id`; `visitor`, `usage_counter` and `block_log` have no `tenant_id`.
+
+**What to build.**
+
+1. **Migration files.** `apps/api/app/migrations/0001_initial.sql` (inside `app/`, so the Docker image already copies it). Plain SQL. Files are applied in name order.
+2. **Tables** (architecture section 3, columns exactly as listed there). Every table has `id uuid primary key default gen_random_uuid()` and `created_at timestamptz not null default now()`.
+   - Enumerated columns get a `check`: `tenant.kind` (`showcase`, `sandbox`), `document.source_type` (`pdf`), `document.status` (`pending`, `processing`, `ready`, `failed`, default `pending`), `conversation.channel` (`web_widget`), `message.role` (`user`, `assistant`), `message.outcome` (the six outcomes of architecture section 5, nullable).
+   - `tenant`: `slug` and `public_key` unique; `allowed_origins text[] not null default '{}'`; `modules jsonb not null default '{}'`; a sandbox must have `expires_at` (`check (kind <> 'sandbox' or expires_at is not null)`, `R-TEN-03`); `owner_visitor_id` references `visitor`.
+   - Each tenant-scoped table has a foreign key from `tenant_id` to `tenant(id)`.
+   - A child row cannot belong to another tenant than its parent: `document` and `conversation` get `unique (id, tenant_id)`, and `chunk (document_id, tenant_id)` and `message (conversation_id, tenant_id)` reference them as composite foreign keys.
+   - `chunk.page int not null` with `check (page >= 1)` (D-005). `chunk.tsv tsvector` stays a plain nullable column; T-020/T-023 fill it. `chunk.embedding vector(N)` where N is the `embed_dim` passed to the migration command (no literal 768 in the SQL; use a placeholder that the runner replaces with the integer).
+   - `usage_counter`: `unique (scope, key, window_start)`, `count int not null default 0`.
+   - Deleting a tenant deletes its rows (`on delete cascade` on the tenant-scoped foreign keys).
+   - No row-level security, no policies, no `resolve_tenant` function (T-011). No vector index (D-008).
+3. **Roles** (architecture section 4), created by the migration command, idempotently:
+   - `owner`: `NOLOGIN`, owns every table.
+   - `app`: `LOGIN`, password from the command's input, not superuser, no `BYPASSRLS`, not a member of `owner`.
+   - `maintenance`: `LOGIN`, password from input, `BYPASSRLS`, not superuser, not a member of `owner`.
+   - On every run the passwords are set again from the input, so changing them in `.env` takes effect.
+   - `app` and `maintenance` get `USAGE` on schema `public` and `SELECT, INSERT, UPDATE, DELETE` on each data table, granted table by table (not `ALL TABLES`). They get nothing on the migration bookkeeping table.
+4. **Migration command** `apps/api/app/migrate.py`:
+   - `migrate(admin_url: str, *, app_password: str, maintenance_password: str, embed_dim: int) -> list[str]` connects with a superuser URL, creates the `vector` extension if missing, creates or updates the three roles, creates the bookkeeping table `schema_migrations (name text primary key, applied_at timestamptz not null default now())` owned by `owner`, then applies each migration file not yet recorded, each in its own transaction with `SET LOCAL ROLE owner`, so `owner` owns what it creates. Returns the file names applied in this run (empty list when there is nothing new).
+   - `python -m app.migrate` reads `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment, fails with a clear message naming any missing key, calls `migrate` and prints the applied names. It never prints a URL or a password.
+   - Role names in SQL are fixed identifiers; passwords are passed safely (`psycopg.sql.Literal`, never string formatting).
+   - These keys are read only by this command, not by `Settings`: the API process must not hold the admin URL.
+5. **Compose (development only).** In `docker-compose.yml`: a one-shot `migrate` service built from `./apps/api` with command `python -m app.migrate`, its admin URL built from `POSTGRES_*` on host `db`, the two passwords and `EMBED_DIM` from `.env` (`${KEY:?…}` like the existing keys), depending on `db` being healthy. `api` connects as `app` (`postgresql://app:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}`) and depends on `migrate` with `condition: service_completed_successfully`. `db` publishes `127.0.0.1:5432:5432` so tests on the host can reach it. Do not touch `docker-compose.prod.yml` (T-050, owner gate).
+6. **`.env.example`.** Add `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM`, empty, each with a one-line comment (host view, as `DATABASE_URL` already is; passwords use only letters, digits, `-` and `_`; `EMBED_DIM` is 768 per architecture section 9). Update the comment on `DATABASE_URL`: it is now the `app` role.
+7. **CI.** The `API` job gets a `pgvector/pgvector:0.8.7-pg18` service with a health check, port 5432, and job-level `env` with `DATABASE_URL_ADMIN` pointing at it, throwaway values for the two passwords and `EMBED_DIM: "768"`. `uv run pytest` then runs the database tests. Nothing else in the workflow changes (the deploy job is an owner gate).
+8. **`AGENTS.md` section 8.** Add a row for `uv run python -m app.migrate` (apply migrations), and change the pytest row's note to say the database tests read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment (locally: `uv run --env-file ../../.env pytest`).
+
+No new dependency: `psycopg` is already installed; vectors are inserted as text literals.
+
+**Acceptance tests.** Committed on the branch before implementation. They need a Postgres reachable through `DATABASE_URL_ADMIN`; the `db` fixture drops and creates the database `crosscheck_test` and runs `migrate` on it.
+- `tests/test_schema.py::test_migrations_apply_on_an_empty_database` — the first file applied is `0001_initial.sql`.
+- `::test_migrate_is_idempotent` — a second run applies nothing and does not fail.
+- `::test_every_table_exists_and_is_owned_by_the_owner_role` — the eight tables exist; every table in `public` is owned by `owner`.
+- `::test_tenant_scoped_tables_have_a_not_null_tenant_id_referencing_tenant` — `R-TEN-01` (first half).
+- `::test_app_role_does_not_own_tables_and_cannot_bypass_rls` — `R-TEN-02` (first half).
+- `::test_maintenance_role_bypasses_rls_without_owning_tables` — architecture section 4.
+- `::test_owner_role_cannot_log_in`
+- `::test_app_role_reads_and_writes_every_tenant_table` — grants are enough for the app; sets `app.tenant_id` first so it still holds after T-011.
+- `::test_app_role_cannot_read_the_migration_table`
+- `::test_chunk_cannot_point_to_a_document_of_another_tenant` and `::test_message_cannot_point_to_a_conversation_of_another_tenant` — composite foreign keys.
+- `::test_embedding_dimension_comes_from_configuration` — a vector of `EMBED_DIM + 1` is refused.
+- `::test_sandbox_tenant_requires_an_expiry` — `R-TEN-03` constraint.
+
+Confirmed failing for the right reason before hand-off: collection stops with `ModuleNotFoundError: No module named 'app.migrate'`. (Ruff also flags the import order in `test_schema.py` until `app/migrate.py` exists, because it cannot tell `app.migrate` is first-party yet; do not edit the test for that, it clears once the module exists.)
+
+**Verification.** From `apps/api`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest` (all pass, with Postgres and the four keys set). From the repository root: `docker compose up --build` starts `db`, runs `migrate` to completion, and `api` answers `GET /health` with `{"status": "ok", "database": "ok"}` connected as `app`.
+
+**Headless mode.** AGY cannot start Postgres or Docker in its sandbox. It runs ruff and `uv run pytest` (the non-database tests pass; the database tests fail at the `db` fixture without the keys) and says so in the Handoff. The reviewer runs the database tests and the compose check.
+
+**Out of scope.** Row-level security, policies, `resolve_tenant`, `SET LOCAL app.tenant_id` in request code (T-011). Any new route or `Settings` field. `docker-compose.prod.yml`, the deploy job, `docs/spec/*`, `docs/decisions.md`.
+
+## Spec check (implementer, before any code)
+
+## Handoff (implementer)
+
+## Review (reviewer)
