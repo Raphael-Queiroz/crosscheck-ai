@@ -29,7 +29,7 @@ I ran the T-003 extraction script again on the three files in use (pypdf, the ex
 
 | Document | Extraction time | Pages with under 50 characters | Duplicate pages |
 |---|---|---|---|
-| `faa-h-8083-30b` | 34.8 s | 1 (cover), 84 and 211 (image only) | none |
+| `faa-h-8083-30b` | 34.8 s | 1 (cover, image only), 84 (image only), 211 (blank page with only its label "5-62") | none |
 | `ac-43-13-1b-chg1` | 12.5 s | none | none (the old file repeated pages 58–66 at 67–75; the Editorial Update does not) |
 | `ac-43-9d` | 0.7 s | none | none |
 
@@ -77,7 +77,7 @@ There are 15 `unanswerable` items, 5 written by each writer.
 - They stay in the maintenance domain: holdover times, EASA licences, compressor washing, part 121 rest rules, FADEC software, 3D-printed parts, pressurization, carbon brakes, PT6 hot section, wipers, logbook corrections, unpaid repair bills, drones, retired aircraft, remote return to service.
 - Each writer searched all three documents for every one of its unanswerable items.
 
-The 7 `hard` items include two that need two passages from different pages, one exception (tire cages), one value from a table (pitch pockets in wood), and number limits (rivet substitution, self-locking nuts, mechanic experience).
+The 7 `hard` items include two that need two passages from different pages, one exception (tire cages), one size limit from the notes to a table (pitch pockets in wood), and number limits (rivet substitution, self-locking nuts, mechanic experience).
 
 ## 5. Checks
 
@@ -87,7 +87,7 @@ The 7 `hard` items include two that need two passages from different pages, one 
 
 **Sources: required or accepted.** A golden item's `sources` lists the pages a correct citation may use (PRD 9.2: "página(s) aceitas"). In a two-passage `hard` item, the answer needs both pages. In `av-439d-04`, handbook page 72 is an accepted alternative: it states the same rebuilt-engine rule as AC 43-9D page 7. The evaluation (T-028, T-029) must count a citation as correct when it falls on any listed page.
 
-**Known overlaps not listed as sources.** Handbook page 343 says a DER "can be brought in" when the manufacturer's corrosion limits do not cover the damage. That is narrower than `av-4313-06`, which asks what must happen before return to service, so page 343 is not an accepted page.
+**Known overlaps not listed as sources.** Handbook page 343 says a DER "can be brought in" when the manufacturer's corrosion limits do not cover the damage. That is narrower than `av-4313-06`, which asks what must happen before return to service, so page 343 is not an accepted page. AC 43-9D page 21 (Appendix B, EASA dual release) also says Form 8130-3 cannot be an aircraft return-to-service record; it is narrower than the general rule on page 12 that `av-439d-06` cites. Handbook page 72, accepted for `av-439d-04`, omits the AC's qualifier "when the SB specifically requests an entry". The judges in T-028 and T-029 should allow for both.
 
 ## 6. Independent review
 
@@ -99,4 +99,4 @@ AGY reviewed every item from the page files alone, in a session that had not see
 - Minor: `av-4313-06` and `av-439d-04` now use the acronyms as their pages write them. `av-30b-11` adds the second consequence the page states. Handbook page 72 was added as an accepted page for `av-439d-04`.
 - Coverage: no item covered the FAA Form 8130-3 half of AC 43-9D (pages 12–23). `av-439d-06` (discrepancy lists) was replaced by a Form 8130-3 item (page 12), keeping the size and the type counts.
 
-**Round 2:** pending.
+**Round 2: approved.** AGY re-read every item and the rework, and found no blocker or major. Its four minor notes were wording in this report (pages 1, 84 and 211; the pitch-pocket source; the two overlaps above; this line), now fixed.

@@ -1,6 +1,6 @@
 # T-013 — Curation: aviation sources, manifest and golden set
 
-- **Status:** ready-for-review (round 2: check the Rework round 1 list in the Handoff, then the whole file again)
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** Claude Code (master curator) with research and writer subagents, one per document
@@ -177,3 +177,115 @@ faa-h-8083-30b.pdf   : 0A39C01BBC454E77A49813CF27E2EF291756FA7111D9308BC290CD0EB
 - `minor` — **Cross-document overlap and coverage notes for `eval/curation/aviation-report.md` and T-028/T-029:** `av-439d-04` (`ac-43-9d` p.7) has a closely parallel passage on `faa-h-8083-30b` p.72 (`Section 91.421—Rebuilt Engine Maintenance Records`), and `av-4313-06` (`ac-43-13-1b-chg1` p.330) has a narrower parallel on `faa-h-8083-30b` p.343 (relevant when evaluating `R-EVL-04` accepted-page citations); all 8 `ac-43-9d` answerable items draw from pp. 2–11 and none cover Section 23 / Appendix B (FAA Form 8130-3, pp. 12–23); and no item directly queries a table cell despite the T-003 spike note (`docs/spikes/pdf-extraction.md:510`).
 
 **Verdict.** changes-requested
+
+---
+
+### Round 2
+
+Round 2, on commit `e7b34a0`.
+
+**Rework round 1 check.** Checked `git diff c1051e6..HEAD` across `eval/golden/aviation.jsonl` (5 items edited/replaced), `seed/manifest.yaml`, and `eval/curation/aviation-report.md` (added), then re-checked all 50 items and all 3 deliverables independently:
+- `major` #1 (`av-439d-u2` partially answered by `§ 91.419`) — **resolved**: replaced with an unpaid-repair-bill / mechanic's-lien question (`eval/golden/aviation.jsonl:47`). Exhaustive independent search across all 1,457 pages of all three documents confirmed zero coverage (see item table).
+- `major` #2 (`seed/manifest.yaml` title, `source_type`, `effective_date`) — **resolved**: `ac-43-9d` now carries its full cover/metadata title `Maintenance Records and FAA Form 8130-3 Return to Service` (`seed/manifest.yaml:29`); all three entries use `source_type: pdf` (`:8, :19, :30`), matching `document.source_type CHECK (source_type IN ('pdf'))` (`0001_initial.sql:27`, `architecture.md:43`); `faa-h-8083-30b` now uses `effective_date: "2023-07-21"` (`:11`, matching PDF `/CreationDate: D:20230721090350-05'00'`, with explanatory comment), and all three `effective_date` values parse via `datetime.date.fromisoformat` for `document.effective_date date` (`0001_initial.sql:30`).
+- `minor` #1 (`av-4313-06`, `av-439d-04` acronym wording) — **resolved**: `av-4313-06` (`:25`) keeps `DER` as written on `ac-43-13-1b-chg1/p0330.txt:12`; `av-439d-04` (`:41`) writes `SBs (service bulletins)` and adds `faa-h-8083-30b` p.72 (`Section 91.421—Rebuilt Engine Maintenance Records`) as an accepted alternative source.
+- `minor` #2 (`av-30b-11` second consequence) — **resolved**: `av-30b-11` (`:11`) now includes fusing the blade and creating a short circuit from `faa-h-8083-30b/p0417.txt:18-20`.
+- Coverage gap (`ac-43-9d` Form 8130-3 section) — **resolved**: `av-439d-06` (`:43`) replaced the discrepancy-list item with FAA Form 8130-3 aircraft return to service (`ac-43-9d/p0012.txt:10`, `23.1.4`), keeping size (50) and type counts (23 / 7 / 15 / 5) unchanged.
+- Deliverable #3 (`eval/curation/aviation-report.md`) — **added and audited**: covers corpus choices (kept, replaced from T-003, left out), page map of pages to avoid, 50-item justification with independently verified 95% Wilson half-widths (`n=35`: 10.2–11.8 pp, `n=70`: 7.2–8.3 pp, `n=15`: 15.8–17.6 pp, `n=30`: 11.1–12.7 pp at 85–90%) and `D-016` daily capacity, exact type/document/source distribution (35 answerable, 38 sources, 15 unanswerable), verification steps, accepted-source semantics, and Round 1 review outcome (`Round 2` marked `pending` awaiting this review).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-EVL-01` | pass | Validated all 50 JSONL lines of `eval/golden/aviation.jsonl`: exact keys (`id`, `question`, `language`, `type`, `answerable`, `reference_answer`, `sources`), unique IDs, valid types and languages (`23 direct` en, `7 hard` en, `15 unanswerable` en, `5 cross_language` pt; 35 answerable, 38 sources), covering all 14 chapters of `faa-h-8083-30b`, all 13 chapters of `ac-43-13-1b-chg1`, and 8 sections of `ac-43-9d` (including Form 8130-3 on p.12), with zero citations in any avoided page or range (`eval/curation/aviation-report.md:30-40`). All 35 answerable items verified from their stated page files alone and all 15 unanswerable items verified absent across all 1,457 pages (50/50 `ok` below). `eval/curation/aviation-report.md` satisfies Deliverable #3. |
+| `R-EVL-02` | pass | Ran `app.golden_check ../../eval/golden/aviation.jsonl --pdf-dir ../../spikes/data/faa-current` independently via both `uv run --offline --no-sync` (52s) and `apps/api/.venv/Scripts/python.exe` (53s): both exited `0` with `Summary: 50 items, 38 sources checked, 0 problems`. Verified all 1,457 `spikes/data/faa-current/pages/<slug>/pNNNN.txt` files against `app.pdf.extract_pages` on the three PDFs: 0 content diffs (only 1 bare `\r` vs `\n` on uncited `faa-h-8083-30b` p.404), and all 38 `supporting_quote` strings match after `app.text.normalize`. |
+| `R-ING-03` | pass | Parsed `seed/manifest.yaml` with PyYAML: 3 official `https://www.faa.gov/...` publications (1,457 pages total, within the 3–5 document / ~1,500-page owner bounds, PDFs kept out of Git). Every entry records `slug`, full cover/metadata `title`, `source_type: pdf` (`0001_initial.sql:27`, `architecture.md:43`), `url`, `revision`, valid ISO `YYYY-MM-DD` `effective_date` (`0001_initial.sql:30`), `language` (`en`), `pages` (`677`, `756`, `24`), `bytes`, and `sha256`, all matching the local PDFs in `spikes/data/faa-current/` exactly. |
+
+### Item-by-item independent review — Round 2 (50 items)
+
+All 38 cited page files across all 35 answerable items were read directly from `spikes/data/faa-current/pages/<slug>/pNNNN.txt`, and all 15 unanswerable items were independently re-searched across all 1,457 pages.
+
+| id | verdict | evidence |
+|---|---|---|
+| `av-30b-01` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0023.txt:38-44`. Tire cage rule and on-aircraft pressure-adjustment exception directly supported; fair `hard` item. |
+| `av-30b-02` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0075.txt:65-71`. Emergency AD distribution and "actual notice" rule directly supported; clear `direct` item. |
+| `av-30b-03` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0099.txt:42-47`. Portuguese question and `reference_answer` faithful to English page; English quote preserved. |
+| `av-30b-04` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0126.txt:56-59`. Left-hand part drawn / right-hand part called for in title block directly supported. |
+| `av-30b-05` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0179.txt:24-28`. Bernoulli's principle and energy-transfer proviso directly supported. |
+| `av-30b-06` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0223.txt:19-21` and `p0224.txt:60-62`. Jet fuel 6.7 lb/gal and filled-reservoir oil 7.5 lb/gal directly supported; fair two-passage `hard` item. |
+| `av-30b-07` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0319.txt:47-50`. AN381 corrosion-resistant steel cotter pin for nonmagnetic / corrosion-resistant locations directly supported. |
+| `av-30b-08` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0333.txt:57-61`. Smoking rivet as most common example of fretting corrosion directly supported. |
+| `av-30b-09` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0357.txt:24-27`. Aircraft 35°–37° vs prohibited automotive 45° flaring tool directly supported. |
+| `av-30b-10` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0394.txt:54-56`. Main disadvantage (defect must be open to surface) directly supported. |
+| `av-30b-11` | ok | **Updated in Round 1 rework.** Read `faa-h-8083-30b/p0417.txt:17-20`. Updated `reference_answer` now faithfully covers both sentences on p.417 (electric arc burning tip / making it ineffective, and in some cases fusing blade to unit and creating a short circuit); quote verified. |
+| `av-30b-12` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0455.txt:44-51`. Benjamin Franklin and positive-to-negative conventional flow directly supported. |
+| `av-30b-13` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0618.txt:66-73`. 18 months for one rating / 30 months for both ratings without Part 147 graduation directly supported; fair `hard` item. |
+| `av-30b-14` | ok | Unchanged since Round 1; re-read `faa-h-8083-30b/p0636.txt:62-70`. Transport Canada "dirty dozen" Portuguese question and answer faithful to English page; English quote preserved. |
+| `av-30b-u1` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`holdover\|hold-over`: 0, `glycol`: 0, `freezing (rain\|precip\|drizzle)`: 0, `type I..IV + fluid`: 3 hydraulic-fluid hits on `ac-43-13-1b-chg1` p.507). Not covered. |
+| `av-30b-u2` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`part-66`: 0, `licence`: 0, `b1..b2`: 3 trapezoid formula hits, `easa`: 22 hits all on TCDS oversight and Form 8130-3 dual release / PMA parts). Not covered. |
+| `av-30b-u3` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`compressor + wash/clean`: 0, `turbine + wash/clean`: 0, `gas path`: 0, `water-wash`: 7 hits all acid burns, radiographic film, penetrant). Not covered. |
+| `av-30b-u4` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`121.377`: 0, `duty time/limit/period/free`: 0, `consecutive hours`: 0, `rest period`: 1 generic human-factors hit on `faa-h-8083-30b` p.632). Not covered. |
+| `av-30b-u5` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`fadec`: 0, `full authority digital`: 0, `firmware`: 0, `data load`: 0, `software version`: 0). Not covered. |
+| `av-4313-01` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0038.txt:58-61`. Pitch pocket limits (center portion, ≥14 in. apart in same growth ring, ≤1-1/2" × 1/8" × 1/8") directly supported; fair `hard` item. |
+| `av-4313-02` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0079.txt:7-9`. Different fabric/coating as major alteration directly supported. |
+| `av-4313-03` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0140.txt:7-8`. Portuguese question/answer on hot water or steam turning acrylic milky/cloudy faithful to English page; English quote preserved. |
+| `av-4313-04` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0175.txt:21-23`. 2017 (≤3/16") and 2024 (≤5/32") replacement with 2117 (+1/32" diameter) directly supported; fair `hard` item. |
+| `av-4313-05` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0251.txt:17-18`. Weld undercutting definition and cause (too high a temperature) directly supported. |
+| `av-4313-06` | ok | **Updated in Round 1 rework.** Read `ac-43-13-1b-chg1/p0330.txt:12-13`. Portuguese question and updated `reference_answer` (keeping `DER` as written on p.330) are completely faithful to the English page; English quote preserved. |
+| `av-4313-07` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0367.txt:29-31`. 250 ºF limit and ≥1 thread showing past fiber/nylon self-locking nut directly supported; fair `hard` item. |
+| `av-4313-08` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0470.txt:11-12`. 500 to 750 hours peak internal muffler failure rate directly supported. |
+| `av-4313-09` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0491.txt:17-21`. Near 5 years or more replacement guidance for bungee shock cord directly supported. |
+| `av-4313-10` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0554.txt:8-10`. Weights in excess of maximum zero fuel weight must consist of usable fuel directly supported. |
+| `av-4313-11` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0579.txt:38-39`. 1.2-volt nominal cell voltage for NiCad vented batteries directly supported. |
+| `av-4313-12` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0707.txt:20-21`. Bonding on the order of 0.003 ohms for avionics equipment directly supported. |
+| `av-4313-13` | ok | Unchanged since Round 1; re-read `ac-43-13-1b-chg1/p0732.txt:9-12`. Answering "NO" to any of the 20 personal minimums questions means aircraft should not be returned to service directly supported. |
+| `av-4313-u1` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`3d print`: 0, `additive manufact`: 0, `rapid prototyp`: 0, `3d`: 3 unrelated IC/imaging hits). Not covered. |
+| `av-4313-u2` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`outflow`: 0, `cabin altitude`: 0, `differential pressure + cabin`: 0, `cabin pressur`: 1 ultrasonic leak-testing mention on `ac-43-13-1b-chg1` p.301). Not covered. |
+| `av-4313-u3` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`wear pin`: 0, `wear indicator`: 0, `carbon brake`: 0, `brake + pin/minimum/carbon`: 0). Not covered. |
+| `av-4313-u4` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`pt6`: 0, `hot section`: 0, `compressor turbine`: 0, `sulfid/sulphid`: 9 unrelated rubber/rectifier/steel/lubricant hits). Not covered. |
+| `av-4313-u5` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`blade pressure`: 0, `rain repel`: 0, `windshield + arm/blade/wiper`: 0, `wiper`: 11 unrelated seal/potentiometer hits). Not covered. |
+| `av-439d-01` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0002.txt:23-25`. Insufficient/nonexistent records may render Airworthiness Certificate invalid directly supported. |
+| `av-439d-02` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0003.txt:22-34` and `p0011.txt:24-26`. 24-month exception to 1-year rule and the three §§ 91.411/91.413 tests directly supported; fair two-passage `hard` item. |
+| `av-439d-03` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0006.txt:33-35`. "PP," "CP," or "ATP" pilot certificate abbreviations directly supported. |
+| `av-439d-04` | ok | **Updated in Round 1 rework.** Read both `ac-43-9d/p0007.txt:3-9` and `faa-h-8083-30b/p0072.txt:23-32`. `ac-43-9d` p.7 directly supports all three items in `reference_answer` (including `SBs (service bulletins)` when the SB specifically requests an entry); `faa-h-8083-30b` p.72 states the same `§ 91.421` rebuilt-engine signed statement rule as an accepted alternative citation source (`R-EVL-04`). Both quotes verified. |
+| `av-439d-05` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0007.txt:26-28`. Entering time in service and instrument reading at device change to preserve continuity directly supported. |
+| `av-439d-06` | ok | **Replaced in Round 1 rework.** Read `ac-43-9d/p0012.txt:8-10`. Paragraph `23.1.4` states verbatim "FAA Form 8130-3 is not to be used for aircraft return to service." Clear, fair `direct` item covering the Form 8130-3 half of `ac-43-9d`; quote verified (see `minor` note on Appendix B p.21 `B.12.3`). |
+| `av-439d-07` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0009.txt:5-12`. Portuguese question/answer on notarized statement for lost/destroyed records faithful to English page; English quote preserved. |
+| `av-439d-08` | ok | Unchanged since Round 1; re-read `ac-43-9d/p0009.txt:24-30`. Owner/operator non-delegable responsibility for modifying commercial computerized systems directly supported. |
+| `av-439d-u1` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`correction fluid/white-out/liquid paper`: 0, `cross out/line out/strike through/single line`: 1 drafting-line hit, `mistak* + entry/record/log`: 0, `43.12`: 2 intentional-falsification hits). Not covered. |
+| `av-439d-u2` | ok | **Replaced in Round 1 rework.** Independently searched all 1,457 pages for `lien*` (0), `unpaid` (0), `payment*`/`pay for`/`nonpayment` (0), `paid` (3: "attention paid"), `pay` (15: "pay attention"), `paying` (0), `invoice*` (3: Form 8130-3 Block 5 on `ac-43-9d` p.19), `bill/bills/billed/billing` (14: Bill of Material, bill of sale, duck's bill, electric bill, vibration repair bills on `ac-43-13-1b-chg1` p.489), `owe*` (1), `debt*` (3: negative-number math example), `withhold*/withheld` (2: 14 CFR 191 security info), `possess*` (33: none on retaining aircraft/records), `disput*` (1: vibration bills p.489), `impound*` (0), `custody` (0), `seiz*` (10: fasteners/engines), `fee/fees` (4: FAA registration/replacement fees), `hold`+`aircraft|record|logbook` (2: hold-down nuts, weighing chocks), `refus*`+`return|release|give|record|aircraft` (0), `surrender*` (10: certificates), `repair shop*` (2), `repair station*`+`record` (3), `state law|civil law|lawsuit|court` (2). Zero pages cover unpaid repair bills, mechanic's liens, or keeping an aircraft or its maintenance records until paid. |
+| `av-439d-u3` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`part 107`: 1 CFR title listing on `faa-h-8083-30b` p.54, `unmanned`: 4 title listings, `drone/uas/uav`: 2 weighing mentions on p.218). Not covered. |
+| `av-439d-u4` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`retir* + aircraft|record`: 0, `permanently retir|scrap*|salvag*|dismantl*|decommission`: 20 unrelated scraper/tool/material/flowchart hits). Not covered. |
+| `av-439d-u5` | ok | Unchanged since Round 1; re-searched all 1,457 pages (`remote* + approv|return|inspect|service`: 2 borescope visual-inspection hits, `phone|video + approv|return|service`: 2 unrelated oxygen-mask/glossary hits, `physically present|in person`: 3 hits, incl. IA fixed-base contact on `faa-h-8083-30b` p.620). Not covered. |
+
+**Diff hygiene.** Checked `git diff --stat main...HEAD`, `git log main..HEAD --stat`, `git diff c1051e6..HEAD`, and `git ls-files spikes/data` (6 files changed on the branch: `seed/manifest.yaml`, `eval/golden/aviation.jsonl`, `eval/curation/aviation-report.md`, `docs/tasks/T-013-aviation-curation.md`, `docs/PLAN.md`, `docs/tasks/T-016-token-expiry.md`): zero PDFs or `spikes/data/*` files tracked; no secrets; no new dependencies; no changes to `apps/`, `docs/spec/*`, or `docs/decisions.md`; no hard-coded limits; no HTML rendering.
+
+**Commands run by the reviewer.**
+```
+apps/api> .\.venv\Scripts\python.exe -m app.golden_check ../../eval/golden/aviation.jsonl --pdf-dir ../../spikes/data/faa-current
+Summary: 50 items, 38 sources checked, 0 problems          (exit 0, 53s)
+
+apps/api> $env:UV_CACHE_DIR="<scratch>/uv-cache"; uv run --offline --no-sync python -m app.golden_check ../../eval/golden/aviation.jsonl --pdf-dir ../../spikes/data/faa-current
+Summary: 50 items, 38 sources checked, 0 problems          (exit 0, 52s)
+
+repo root> Get-FileHash -Algorithm SHA256 spikes/data/faa-current/*.pdf
+ac-43-13-1b-chg1.pdf : 5F6626B91A273434E89F1DF0B4E612C56165113278CB27942432F34732B9ADAA (29962967 bytes, 756 pages) -> matches manifest
+ac-43-9d.pdf         : 9FE26941DDA2F5BD8781FF3C6E477F7DCB0EAB272DE09FA4A96302979A09AAE2 (659014 bytes, 24 pages)    -> matches manifest
+faa-h-8083-30b.pdf   : 0A39C01BBC454E77A49813CF27E2EF291756FA7111D9308BC290CD0EB71616FD (92539602 bytes, 677 pages) -> matches manifest
+
+repo root> apps/api/.venv/Scripts/python.exe -c "import yaml, datetime; ..."
+3 [('faa-h-8083-30b', 'pdf', '2023-07-21', datetime.date(2023, 7, 21), 677, 92539602, 'en'), ('ac-43-13-1b-chg1', 'pdf', '2001-09-27', datetime.date(2001, 9, 27), 756, 29962967, 'en'), ('ac-43-9d', 'pdf', '2025-09-22', datetime.date(2025, 9, 22), 24, 659014, 'en')]
+
+# Deep verification script over all 3 PDFs and 1,457 extracted pages:
+# - PDF metadata /CreationDate of faa-h-8083-30b.pdf: D:20230721090350-05'00'; /Subject of ac-43-9d.pdf: 'Maintenance Records and FAA Form 8130-3 Return to Service'
+# - app.pdf.extract_pages vs spikes/data/faa-current/pages/*/p*.txt: 0 content diffs across all 1,457 pages (only 1 bare \r vs \n on uncited faa-h-8083-30b p.404)
+# - Pages < 50 chars: faa-h-8083-30b [1 (0 chars, 1 img), 84 (42 chars, 1 img), 211 (4 chars '5-62', 0 imgs)]; ac-43-13-1b-chg1 []; ac-43-9d []; exact duplicate non-empty pages: none
+# - Excluded-range violations in eval/golden/aviation.jsonl: []
+# - Exact Wilson 95% half-widths verified for n=35, 70, 15, 30, 28, 12 at p=0.85..0.90
+# - Corpus-wide regex searches run over all 1,457 pages for all 15 unanswerable items
+```
+
+**Findings.** No `blocker` or `major` findings. Four `minor` notes (do not block approval):
+- `minor` — **Page 211 description in `eval/curation/aviation-report.md:32`.** The table lists `faa-h-8083-30b` pages with under 50 characters as `1 (cover), 84 and 211 (image only)`. Direct PDF XObject inspection shows p.1 and p.84 each contain 1 image, whereas p.211 has 0 images and only the 4-character printed page label `'5-62'` (an intentional blank verso page, like p.220 in 30A from `docs/spikes/pdf-extraction.md:23`). Page 211 is properly avoided either way.
+- `minor` — **Table-note wording in `eval/curation/aviation-report.md:80`.** `av-4313-01` (pitch pockets in wood, `ac-43-13-1b-chg1` p.38) is described as `"one value from a table"`; on `p0038.txt:41,58-61`, pitch pockets sit in prose item `1.e` under `Notes for Table 1-1` rather than inside a grid cell of Table 1-1.
+- `minor` — **Overlap notes for T-028/T-029 (`av-439d-06`, `av-439d-04`).** `ac-43-9d` p.21 (`B.12.3`, Appendix B EASA Part-145 dual release) also contains the sentence `"FAA Form 8130-3 cannot be used for an aircraft return to service record."` (narrower EASA CRS context than general rule `23.1.4` on p.12, though retrieval could surface p.21). Also on `av-439d-04`, accepted alternative `faa-h-8083-30b` p.72 omits the `"when the SB specifically requests an entry"` qualifier present on `ac-43-9d` p.7; worth keeping in mind for judge calibration in T-028/T-029.
+- `minor` — **Round 2 placeholder in `eval/curation/aviation-report.md:102`.** Section 6 currently ends with `**Round 2:** pending.`; update it to record Round 2 approval before freezing/merging.
+
+**Verdict.** approved
