@@ -1,6 +1,6 @@
 # T-028a — Judges see the verified citations; item interval in the result
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -53,6 +53,8 @@ No new configuration key. No new dependency. No change to the metrics, the scori
 - Changes to `docs/spec/*` or `docs/decisions.md` (done by the writer).
 
 ## Spec check (implementer, before any code)
+
+No questions.
 
 ## Handoff (implementer)
 
