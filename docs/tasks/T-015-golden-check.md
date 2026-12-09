@@ -1,6 +1,6 @@
 # T-015 — Golden-set verification script
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
@@ -72,5 +72,67 @@ They fail now with `ModuleNotFoundError: No module named 'app.golden_check'`. Un
 No questions.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/pyproject.toml` — added `"pypdf>=7.3.1"` to project dependencies (no other dependency). Note: `apps/api/uv.lock` could not be rewritten from inside the headless Windows sandbox (`os error 5` when `uv` creates its atomic `.tmp*` file in `apps/api/`); see Notes.
+- `apps/api/app/text.py` — `normalize(text: str) -> str` collapsing whitespace runs to a single space, stripping ends, and applying `casefold()` only (`R-ANS-02`).
+- `apps/api/app/pdf.py` — `extract_pages(path: Path) -> list[str]` using `pypdf.PdfReader(path)` as a context manager to extract one string per page in file order (`""` when extraction returns nothing).
+- `apps/api/app/golden_check.py` — CLI module (`main(argv)` + `check_golden_file`) validating every `R-EVL-01` field/type/consistency rule and verifying every answerable source quote against its PDF (`R-EVL-02`), caching each PDF extraction once per run, rejecting path-traversal `document_slug` values, printing one line per problem (with zero page text) plus a summary line, and returning `0`, `1`, or `2`.
+- `apps/api/tests/test_golden_check_unit.py` — 31 unit tests covering branches not exercised by the acceptance tests: empty/casefold/no-Unicode-normalization/no-hyphen-repair behavior in `normalize`, `None`/empty `extract_text()` in `extract_pages`, single extraction per PDF per run, line numbering across blank lines, `cross_language` and `unanswerable` consistency, invalid/non-hashable JSON field types, path-traversal slug rejection, corrupt PDF handling and caching, no page-text leakage on mismatch, empty golden files, and stderr messages for all exit-2 usage errors.
+- `AGENTS.md` — added the `uv run python -m app.golden_check ../../eval/golden/<tenant>.jsonl --pdf-dir <dir>` row to section 8.
+
+**Verification output.**
+- `uv add --directory apps/api "pypdf>=7.3.1"` (exit 1 in headless Windows sandbox):
+  ```
+  Resolved 37 packages in 382ms
+  error: Acesso negado. (os error 5) at path "\\\\?\\E:\\Portfolio\\projetos\\01-crosscheck-ai\\apps\\api\\.tmpoRwXar"
+  ```
+- `uv lock --dry-run --directory apps/api` (exit 0 — confirms single package resolution):
+  ```
+  Resolved 37 packages in 184ms
+  Add pypdf v7.3.1
+  ```
+- `uv lock --directory apps/api` (exit 1 in headless Windows sandbox):
+  ```
+  Resolved 37 packages in 33ms
+  error: Acesso negado. (os error 5) at path "\\\\?\\E:\\Portfolio\\projetos\\01-crosscheck-ai\\apps\\api\\.tmpXsf2ql"
+  ```
+- `uv sync --locked --directory apps/api` (exit 1 until `uv lock` runs outside the sandbox):
+  ```
+  Resolved 37 packages in 24ms
+  error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+
+  hint: To update the lockfile, run `uv lock`.
+  ```
+- `uv run --no-sync --directory apps/api ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `uv run --no-sync --directory apps/api ruff format --check .` (exit 0):
+  ```
+  22 files already formatted
+  ```
+- `uv run --no-sync --with "pypdf>=7.3.1" --directory apps/api pytest tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_env_example.py` (exit 0):
+  ```
+  tests\test_golden_check.py .....................................         [ 53%]
+  tests\test_golden_check_unit.py ...............................          [ 98%]
+  tests\test_env_example.py .                                              [100%]
+
+  ============================= 69 passed in 1.00s ==============================
+  ```
+- `uv run --no-sync --with "pypdf>=7.3.1" --directory apps/api python -m app.golden_check --help` (exit 0):
+  ```
+  usage: python -m app.golden_check [-h] --pdf-dir PDF_DIR golden_file
+
+  Check a golden-set JSONL file against the PDFs it cites (R-EVL-02).
+  ```
+
+**Deviations from the spec.**
+- `apps/api/uv.lock` was not updated in this session because `uv add` and `uv lock` fail in the Windows headless sandbox with `os error 5` when creating `.tmp*` files directly in `apps/api/`. `"pypdf>=7.3.1"` is already added to `apps/api/pyproject.toml`; the orchestrator/reviewer must run `uv lock` and `uv sync --locked` in `apps/api` before committing and reviewing.
+
+**Notes.**
+- All 37 acceptance tests in `tests/test_golden_check.py`, 31 new unit tests in `tests/test_golden_check_unit.py`, and `tests/test_env_example.py` ran and passed against real `pypdf==7.3.1` via `--no-sync --with "pypdf>=7.3.1"`. No existing acceptance test or fixture was modified.
+- `app/golden_check.py` rejects `document_slug` values containing `/`, `\`, `:`, `\x00`, or `.` / `..` so PDF lookup stays strictly inside `--pdf-dir`.
+- Unstaged changes are left on `feat/T-015-golden-check` for the orchestrator to run `uv lock`, `uv sync --locked`, commit, and review.
 
 ## Review (reviewer)
