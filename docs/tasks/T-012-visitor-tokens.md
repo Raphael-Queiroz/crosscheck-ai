@@ -1,6 +1,6 @@
 # T-012 — Tenant resolution, visitor tokens, Turnstile
 
-- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -178,3 +178,63 @@ Settings(database_url='postgresql://x/y', session_secret='', turnstile_secret=''
 - `minor` — `main.py:67,88,101` calls `psycopg.connect(settings.database_url)` without `connect_timeout=CONNECT_TIMEOUT_SECONDS` (unlike `apps/api/app/db.py:8`).
 
 **Verdict.** changes-requested
+
+---
+
+Round 2, on commit `e991f74`.
+
+**Round 1 findings check.** Verified `git diff 78910d4..HEAD -- apps/api/tests/`: no original acceptance test was edited, deleted, skipped, or weakened (only `import http.client` and the appended rework tests were added to `apps/api/tests/test_visitors.py`).
+- `major` (non-ASCII token / Unicode digits in `verify_token`) — **resolved**: `apps/api/app/visitors.py:21-26` rejects any non-ASCII token up front (`if not token.isascii(): return None`), so `parts[2].isdigit()` accepts only ASCII digits and `hmac.compare_digest` never raises `TypeError`; `test_non_ascii_tokens_are_rejected_without_raising[…]` (`apps/api/tests/test_visitors.py:303-315`) passed locally (and `[<lambda>0]` failed before the fix), `test_a_non_ascii_authorization_header_is_a_401` (`:318-324`) passed in the PG 18 run, and direct reviewer probes over `TestClient` and raw ASGI with `Bearer v1.<valid-uuid>.1.\xe9` returned HTTP 401 with `WWW-Authenticate: Bearer`.
+- `major` (`verify_turnstile` `http.client.HTTPException`) — **resolved**: `apps/api/app/turnstile.py:22` catches `(OSError, ValueError, http.client.HTTPException)` and fails closed without logging the secret; `test_turnstile_fails_closed_on_a_broken_http_answer[IncompleteRead, BadStatusLine]` (`apps/api/tests/test_visitors.py:385-394`) failed before the fix and passed locally.
+- `major` (blank secrets accepted by `Settings`) — **resolved**: `apps/api/app/config.py:14-20` validates `session_secret` and `turnstile_secret` via `@field_validator` `not_blank` (`if not value.strip(): raise ValueError(...)`); `test_blank_secrets_are_refused[…]` (`apps/api/tests/test_visitors.py:337-344`) failed before the fix and passed locally (also verified directly via `BaseSettings` env-var loading).
+- `major` (`R-ABU-03` stored `visitor.ip_hash` wiring) — **resolved**: `test_the_stored_ip_hash_is_the_keyed_hash_not_the_ip` (`apps/api/tests/test_visitors.py:347-358`) reads `visitor.ip_hash` directly from Postgres after `POST /v1/visitors` and asserts it equals `hash_ip("testclient", SECRET, datetime.now(UTC).date())` and excludes the clear client address (passed in the PG 18 run).
+- `major` (untested `turnstile.py` and `assistant_config` branches) — **resolved**: `test_turnstile_sends_remoteip_only_when_given` (`:361-369`), `test_turnstile_requires_success_to_be_literally_true[…]` (`:372-376`), and `test_turnstile_fails_closed_on_an_unreadable_answer` (`:379-382`) all passed locally; `test_assistant_config_of_an_active_sandbox_has_empty_lists` (`:397-422`) covers an active sandbox with default empty `modules` and passed in the PG 18 run.
+- `minor` (missing-row 404 & JSON `null` lists in `assistant_config`, case-insensitive `Bearer`, `connect_timeout` on `psycopg.connect`) — **resolved**: `apps/api/app/main.py:123-132` guards `row is None` with 404 and uses `modules.get(...) or []` (verified directly via probe), `:88` checks `scheme.lower() == "bearer"` (`test_the_bearer_scheme_is_case_insensitive`, `:327-334`, passed in the PG 18 run), and `:67-69,92-94,107-109` pass `connect_timeout=CONNECT_TIMEOUT_SECONDS`.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ABU-01` | pass | `POST /v1/visitors` (`apps/api/app/main.py:58-75`) issues a signed token only after `verify_turnstile` succeeds (fail-closed on `OSError`, `ValueError`, `http.client.HTTPException`, non-dict / non-`True` `"success"`, `apps/api/app/turnstile.py:13-27`); `require_visitor` (`main.py:82-98`) validates `Authorization: Bearer` (case-insensitive) via ASCII-checked constant-time `verify_token` (`apps/api/app/visitors.py:19-34`) and checks the `visitor` row exists before `tenant_connection` (`main.py:101-114`) resolves the key. `Settings` refuses blank secrets (`apps/api/app/config.py:14-20`). All 36 non-DB tests in `tests/test_visitors.py` and the non-ASCII ASGI probe passed locally; all 142 tests passed in the implementer's PG 18 run, alongside the Round-1 live Cloudflare test-secret stack checks (`1x…AA` -> 201, `2x…AA` -> 403). |
+| `R-WID-03` (API part) | pass | `POST /v1/visitors` returns `{"visitor_token": ...}` in the JSON body (`main.py:75`), `require_visitor` reads `Authorization: Bearer <token>` (`main.py:83,86-89`), and no file under `apps/api/app/` sets a cookie (verified by search across `apps/api/app/*.py`, `test_a_passing_challenge_issues_a_visitor_token` and `test_assistant_config_returns_only_public_fields` in the PG 18 run, and the stack check). |
+| `R-ABU-03` (helper & storage) | pass | `hash_ip` (`apps/api/app/visitors.py:37-40`) derives a daily key via HMAC-SHA256 of `ip-hash:<YYYY-MM-DD>` under `SESSION_SECRET` and hashes the IP (`test_ip_hash_is_keyed_and_changes_every_day` passed locally); `create_visitor` (`main.py:72`) stores the hash, verified against Postgres by `test_the_stored_ip_hash_is_the_keyed_hash_not_the_ip` (`test_visitors.py:347-358`, passed in the PG 18 run). |
+| `R-OPS-04` / Settings & config (Spec item 3) | pass | `SESSION_SECRET` and `TURNSTILE_SECRET` are required and rejected when blank in `apps/api/app/config.py:11-20` (`test_blank_secrets_are_refused` and env-var probe passed locally), listed empty in `.env.example:24-29` with the Cloudflare test-secret comment (`test_every_setting_is_listed` passed locally), passed via `${KEY:?…}` in `docker-compose.yml:34-35`, and set with test values in `.github/workflows/ci.yml:39-41`; `R-TEN-05` static checks (`test_isolation.py`) passed locally. |
+| Tenant resolution & `GET /v1/assistants/{key}` (Arch §3, §6; Spec item 4) | pass | `tenant_connection` (`main.py:101-114`) connects as `app` with `connect_timeout=CONNECT_TIMEOUT_SECONDS`, calls `resolve_tenant(key)` (uniform 404 for unknown/expired keys), calls `set_tenant`, and yields the transactional connection; `assistant_config` (`main.py:120-132`) queries `name, default_locale, modules` under RLS, returns 404 if the row vanished, defaults missing/`null` lists to `[]`, and serializes only the four public fields (`AssistantConfig`, `:51-55`). Covered by `test_assistant_config_returns_only_public_fields`, `test_an_unknown_or_expired_key_is_not_found`, and `test_assistant_config_of_an_active_sandbox_has_empty_lists` in the PG 18 run. |
+
+**Diff hygiene.** Checked `git diff b6147fe...HEAD` and `git show e991f74`: no original acceptance tests modified or weakened; no real secrets; no new dependencies (`apps/api/pyproject.toml` and `apps/api/uv.lock` untouched); no edits to `docs/spec/*` or `docs/decisions.md`; no hard-coded limits (`TIMEOUT_SECONDS = 5` is a module constant per spec item 2); no HTML rendering; no cookies set; no admin/maintenance credentials in request paths.
+
+**Commands run by the reviewer.**
+```
+repo root> uv run --directory apps/api ruff check .
+All checks passed!
+
+repo root> uv run --directory apps/api ruff format --check .
+16 files already formatted
+
+repo root> uv run --directory apps/api pytest tests/test_env_example.py tests/test_health.py tests/test_migrate.py -v
+25 passed, 1 warning in 0.52s
+
+repo root> uv run --directory apps/api pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+5 passed, 44 deselected, 1 error in 0.38s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv run --directory apps/api pytest tests/test_visitors.py -k "not (passing_challenge or failed_challenge or missing_challenge or assistant_config or unknown_visitor or before_the_key or unknown_or_expired or authorization_header or bearer_scheme or stored_ip_hash)" -v
+36 passed, 18 deselected, 1 warning in 0.51s
+
+repo root> uv run --directory apps/api pytest -q
+66 passed, 1 warning, 76 errors in 1.69s
+(all 76 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 66 + 76 = 142 total tests, matching the implementer's PG 18 run)
+
+# Direct probes (valid UUID + non-ASCII signature over TestClient & raw ASGI, blank env vars, assistant_config guards):
+TestClient valid-uuid non-ascii: 401 Bearer
+ASGI valid-uuid non-ascii: 401 {b'www-authenticate': b'Bearer', b'content-length': b'25', b'content-type': b'application/json'}
+Empty SESSION_SECRET env rejected: ValidationError
+Blank TURNSTILE_SECRET env rejected: ValidationError
+Missing row -> 404 OK
+Null lists -> [] OK
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres, reach Cloudflare, or read `.env` in this sandbox. The 76 database tests (`142 passed in 6.18s`, including all 4 new DB rework tests and the pre-fix failure check `8 failed, 46 passed`) and the Round-1 live Cloudflare `siteverify` stack calls were judged from the implementer's handoff output above; GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.**
+- `minor` — `test_a_non_ascii_authorization_header_is_a_401` (`apps/api/tests/test_visitors.py:318-324`) sends `b"Bearer v1.x.1.\xe9"` with `"x"` instead of a valid UUID, so it exercises header parsing into `verify_token` but would still pass via `uuid.UUID("x")` if `isascii()` were removed (not blocking: `test_non_ascii_tokens_are_rejected_without_raising[<lambda>0]` covers the valid-UUID `compare_digest` regression, and direct ASGI verification confirmed `Bearer v1.<valid-uuid>.1.\xe9` returns 401).
+
+**Verdict.** approved
