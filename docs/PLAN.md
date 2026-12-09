@@ -53,7 +53,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | done | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | done | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | done | 1 |
-| T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | changes-requested | 1 |
+| T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | ready-for-review | 1 |
 | T-027 | Seed command | R-ING-06 | no | todo | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |

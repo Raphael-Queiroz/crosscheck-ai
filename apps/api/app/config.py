@@ -36,8 +36,8 @@ class Settings(BaseSettings):
     @field_validator("data_dir", mode="before")
     @classmethod
     def data_dir_not_blank(cls, value: object) -> object:
-        # Path("") would silently mean the working directory.
-        if isinstance(value, str) and not value.strip():
+        # A blank value or Path("") would silently mean the working directory.
+        if isinstance(value, str | Path) and str(value).strip() in ("", "."):
             raise ValueError("must not be blank")
         return value
 

@@ -1,6 +1,6 @@
 # T-026a — Document file route and its isolation tests
 
-- **Status:** changes-requested
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -137,6 +137,22 @@ No questions (the implementer wrote the spec and D-026).
 - `FileResponse` sends `Content-Disposition: inline; filename="<document id>.pdf"`. The document title is not used, so no user text enters a header.
 - Nothing writes to `files-data` yet. The seed (T-027) must write there, either through a service that mounts the volume read-write or by running `ingest` inside such a container. That choice belongs to T-027.
 - A request with an invalid document id in the path gets FastAPI's `422`, not `404`. It reveals nothing about any tenant.
+
+**Rework round 1 (AGY review, three majors and two minors).**
+- Major 1: `read_file_token` now parses the expiry inside the `try`, so an expiry longer than `sys.get_int_max_str_digits()` gives `None` (and `404`), never `500`. Test: `test_an_expiry_too_long_for_int_is_refused_without_raising`.
+- Major 2: `RedactFileTokens` decodes each query parameter name with `unquote_plus`, as Starlette does. It redacts `t` and `%74` alike and leaves `%2574` alone, because that decodes to `%74`, a different parameter. Test: `test_the_log_filter_redacts_a_percent_encoded_t` (parametrized).
+- Major 3: `test_a_blank_data_dir_is_refused` covers `""`, `"   "`, `"."`, `Path("")` and `DATA_DIR=""`.
+- Minor 1: the validator also refuses `Path("")` and `"."`.
+- Minor 2: `document_file` now sets `tenant_scope` before the database query.
+- With the old `files.py`, the two new token and filter tests fail (`2 failed, 19 passed`). With the fix, they pass.
+- Not changed: minors 3 and 4. The expiry is read from `Settings` at `main.py` and covered by the signed-link tests, and non-canonical forms cannot carry a valid signature.
+
+**Verification output (rework round 1).**
+- `apps/api`: `uv run ruff check .` gives `All checks passed!`, and `uv run ruff format --check .` gives `53 files already formatted`.
+- `apps/api`: `uv run --env-file ../../.env pytest -q -p no:cacheprovider`:
+  ```
+  787 passed, 2 skipped, 1 warning in 38.99s
+  ```
 
 ## Review (reviewer)
 

@@ -6,11 +6,12 @@ import logging
 import re
 import uuid
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 TOKEN_VERSION = "f1"
 # Domain separation: a file signature can never equal a visitor-token signature.
 _SIGNING_PREFIX = "file"
-_TOKEN_IN_QUERY = re.compile(r"([?&]t=)[^&#\s]*")
+_QUERY_PARAMETER = re.compile(r"([?&])([^=&#\s]*)=([^&#\s]*)")
 
 
 def _sign(secret: str, tenant_id: uuid.UUID, document_id: uuid.UUID, expires_at: int) -> str:
@@ -36,9 +37,9 @@ def read_file_token(token: str, document_id: uuid.UUID, secret: str, now: int) -
         return None
     try:
         tenant_id = uuid.UUID(parts[1])
+        expires_at = int(parts[2])  # raises past sys.get_int_max_str_digits()
     except ValueError:
         return None
-    expires_at = int(parts[2])
     expected = _sign(secret, tenant_id, document_id, expires_at)
     if not hmac.compare_digest(expected, parts[3]) or now >= expires_at:
         return None
@@ -65,13 +66,21 @@ def tenant_file(data_dir: Path, tenant_id: uuid.UUID, file_path: str) -> Path:
     return resolved
 
 
+def _redact_token(match: re.Match[str]) -> str:
+    separator, name, value = match.groups()
+    # uvicorn logs the raw query while Starlette decodes names: `%74=` is also `t`.
+    if unquote_plus(name) == "t":
+        value = "[redacted]"
+    return f"{separator}{name}={value}"
+
+
 class RedactFileTokens(logging.Filter):
     """Replaces the value of a `t` query parameter in uvicorn access lines (D-026 point 5)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
             record.args = tuple(
-                _TOKEN_IN_QUERY.sub(r"\1[redacted]", arg) if isinstance(arg, str) else arg
+                _QUERY_PARAMETER.sub(_redact_token, arg) if isinstance(arg, str) else arg
                 for arg in record.args
             )
         return True

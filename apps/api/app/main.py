@@ -422,23 +422,23 @@ def document_file(document_id: uuid.UUID, settings: SettingsDep, t: str = "") ->
     tenant_id = read_file_token(t, document_id, settings.session_secret, int(time.time()))
     if tenant_id is None:
         raise HTTPException(status_code=404)
-    with psycopg.connect(
-        settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
-    ) as connection:
-        set_tenant(connection, tenant_id)
-        # Row-level security limits both tables to the signed tenant.
-        row = connection.execute(
-            """
-            SELECT document.file_path
-            FROM document JOIN tenant ON tenant.id = document.tenant_id
-            WHERE document.id = %s AND document.status = 'ready'
-              AND (tenant.expires_at IS NULL OR tenant.expires_at > now())
-            """,
-            (document_id,),
-        ).fetchone()
-    if row is None or not row[0]:
-        raise HTTPException(status_code=404)
     with tenant_scope(tenant_id):
+        with psycopg.connect(
+            settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            set_tenant(connection, tenant_id)
+            # Row-level security limits both tables to the signed tenant.
+            row = connection.execute(
+                """
+                SELECT document.file_path
+                FROM document JOIN tenant ON tenant.id = document.tenant_id
+                WHERE document.id = %s AND document.status = 'ready'
+                  AND (tenant.expires_at IS NULL OR tenant.expires_at > now())
+                """,
+                (document_id,),
+            ).fetchone()
+        if row is None or not row[0]:
+            raise HTTPException(status_code=404)
         try:
             path = tenant_file(settings.data_dir, tenant_id, row[0])
         except ValueError:

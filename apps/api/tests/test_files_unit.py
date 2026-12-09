@@ -2,9 +2,12 @@
 
 import logging
 import uuid
+from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
+from app.config import Settings
 from app.files import RedactFileTokens, read_file_token, sign_file_token, signed_url
 from app.visitors import issue_token
 
@@ -12,6 +15,12 @@ SECRET = "unit-secret"
 TENANT = uuid.UUID("6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f")
 DOCUMENT = uuid.UUID("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
 EXPIRES = 2_000_000_000
+REQUIRED = {
+    "database_url": "postgresql://app@localhost/x",
+    "session_secret": "s",
+    "turnstile_secret": "t",
+    "visitor_token_ttl_hours": 24,
+}
 
 
 def test_a_token_round_trips_until_its_expiry():
@@ -71,3 +80,36 @@ def test_the_log_filter_leaves_other_lines_alone():
     assert RedactFileTokens().filter(plain) and RedactFileTokens().filter(no_args)
     assert plain.getMessage() == "GET /v1/assistants/pk_abc?x=1"
     assert no_args.getMessage() == "started"
+
+
+# --- Rework round 1 (AGY review) -------------------------------------------------------------
+
+
+def test_an_expiry_too_long_for_int_is_refused_without_raising():
+    # Python refuses int() on more than sys.get_int_max_str_digits() (4300) digits.
+    token = f"f1.{TENANT}.{'9' * 5000}.00"
+
+    assert read_file_token(token, DOCUMENT, SECRET, 0) is None
+
+
+@pytest.mark.parametrize("name", ["t", "%74", "%2574"])
+def test_the_log_filter_redacts_a_percent_encoded_t(name):
+    token = sign_file_token(TENANT, DOCUMENT, SECRET, EXPIRES)
+    record = access_record(("GET", f"/v1/documents/x/file?a=1&{name}={token}"))
+
+    RedactFileTokens().filter(record)
+
+    if name == "%2574":  # decodes to "%74", a different parameter: left as it is
+        assert token in record.getMessage()
+    else:
+        assert token not in record.getMessage()
+        assert record.getMessage() == f"GET /v1/documents/x/file?a=1&{name}=[redacted]"
+
+
+@pytest.mark.parametrize("value", ["", "   ", ".", Path("")])
+def test_a_blank_data_dir_is_refused(value, monkeypatch):
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED, data_dir=value)
+    monkeypatch.setenv("DATA_DIR", "")
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED)
