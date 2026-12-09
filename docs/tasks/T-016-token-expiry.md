@@ -1,6 +1,6 @@
 # T-016 — Visitor token expiry
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
