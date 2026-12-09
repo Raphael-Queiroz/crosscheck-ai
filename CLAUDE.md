@@ -37,6 +37,7 @@ How to run AGY:
   - **Dependencies, default list:** `command(regex:uv sync --locked( .*)?)`, `command(regex:npm ci( .*)?)`, plus `read_url(pypi.org)`, `read_url(files.pythonhosted.org)`, `read_url(registry.npmjs.org)` (these open the sandbox's network to those hosts only) and `write_file` on the uv and npm cache folders (`uv cache dir`, `npm config get cache`).
   - **Dependencies, extended list:** add `command(regex:uv (add|lock)( .*)?)` and `command(regex:npm install( .*)?)` only when the task names a new dependency.
   - Tested on 2026-12-08 in a throwaway copy with a fake `.env`: `uv sync --locked` and `npm ci` worked, another domain was refused, and `.env` could be read neither by AGY's file tool nor by a shell command.
+- The sandbox is not a guarantee (owner, 2026-12-09). `pytest` runs code AGY wrote, and when a command runs outside the sandbox that code reaches `.env` and the network. A deny rule `unsandboxed(*)` in `--settings` does not stop this: in the trial of 2026-12-09 AGY retried a chained command outside the sandbox and printed the fake `.env`; `agy --help` offers no other switch for it. In every review, search AGY's diff, tests included, for code that reads environment files or opens network connections beyond what the task asks for, and treat any as a blocker.
 - Headless AGY cannot commit. The orchestrator commits its work on the task branch and says so in the commit message.
 - If AGY cannot run a verification command in this mode, it says so in the Handoff, and the reviewer runs it.
 
