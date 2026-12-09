@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import re
 import time
 import uuid
 from decimal import Decimal
@@ -350,7 +351,10 @@ def test_the_exchange_is_stored_with_its_usage(api, world, db):
     assert assistant["language"] == "en"
     assert assistant["text"] == RECORD_ANSWER[0]
     assert assistant["statements"] == body["statements"]
-    assert assistant["sources"] == body["sources"]
+    # D-026 point 4: the response signs each url, the stored message keeps it unsigned.
+    assert assistant["sources"] == [
+        {**source, "url": re.sub(r"\?t=[^#]*", "", source["url"])} for source in body["sources"]
+    ]
     assert assistant["provider_slot"] == "free-gemini"
     assert assistant["model"] == "gemini-3.5-flash-lite"
     assert (assistant["tokens_in"], assistant["tokens_out"]) == (1450, 140)

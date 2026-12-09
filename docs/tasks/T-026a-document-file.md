@@ -1,0 +1,103 @@
+# T-026a — Document file route and its isolation tests
+
+- **Status:** spec-ready
+- **Milestone:** M2
+- **Critical:** yes
+- **Implementer:** Claude Code
+- **Reviewer:** AGY
+- **Branch:** `feat/T-026a-document-file`
+- **Rework rounds:** 0
+
+## Spec (writer)
+
+**Goal.** A source link in an answer opens the cited PDF at its page in a new browser tab. The link is signed for one tenant and one document, and it expires. No link reaches a file of another tenant or of an expired sandbox.
+
+**Requirements covered.**
+- `R-TEN-04`, as changed by D-026 (owner, 2026-12-09).
+- `R-TEN-03`, the API and file-URL parts. The SQL part is in T-011.
+- `R-ANS-07`, the link part. The browser test is in T-030.
+
+**Read first.**
+- `docs/decisions.md` D-026. It defines the token, the checks, the headers, the logs and `DATA_DIR`.
+- `docs/decisions.md` D-024 (the `url` of sources and related) and D-025.
+- `docs/spec/architecture.md` sections 3, 5, 6 and 9.
+- `apps/api/app/main.py`: `create_message` and `tenant_connection`.
+- `apps/api/app/visitors.py`: the HMAC and comparison style to follow.
+- `apps/api/app/ingest.py`: `add_document` (the `file_path` layout) and `Ingestor._resolve_document_path`.
+- `apps/api/app/logs.py`.
+- `apps/api/app/migrations/0002_row_level_security.sql`: the `tenant` policy and `resolve_tenant`.
+
+**What to build.**
+
+1. **`Settings`.** Add `data_dir: Path = Path("/data")`. `.env.example` already lists `DATA_DIR`; check it, and add it with a comment if it is missing.
+2. **New module `apps/api/app/files.py`.**
+   - `sign_file_token(tenant_id: UUID, document_id: UUID, secret: str, expires_at: int) -> str` builds the token of D-026 point 1.
+   - `read_file_token(token: str, document_id: UUID, secret: str, now: int) -> UUID | None` returns the tenant id when the token is well formed, the signature matches (constant-time comparison) and `now < expires_at`. Otherwise it returns `None` and never raises.
+   - `signed_url(url: str, tenant_id: UUID, secret: str, expires_at: int) -> str` turns `/v1/documents/{id}/file#page=N` into `/v1/documents/{id}/file?t=<token>#page=N`.
+   - A shared helper that checks a `file_path` lies inside `<data_dir>/<tenant id>`. The route uses it. `Ingestor._resolve_document_path` may move to it, but its behavior must not change.
+3. **Route `GET /v1/documents/{document_id}/file`, with an optional query `t`.**
+   - Follow D-026 point 2.
+   - These all give the same `404`, with no detail: a missing, malformed, altered or expired token; a token for another document; a tenant that is missing or past `expires_at`; a document that is missing (row-level security hides other tenants) or not `ready`; a `file_path` outside the tenant directory; a missing file.
+   - The tenant check reads `tenant` with the `app` role after `set_tenant`, which the `tenant_isolation` policy allows. It needs no migration and no maintenance role (`R-TEN-05`).
+   - Respond with `FileResponse`, which answers `Range` with `206`, and the headers of D-026 point 3.
+4. **Messages route (D-026 point 4).**
+   - The response signs every `url` in `sources` and `related` with `signed_url`. The expiry is now plus `VISITOR_TOKEN_TTL_HOURS`.
+   - The stored `message.sources` keeps the unsigned `url`.
+   - Do not touch `verify.py`.
+5. **Logs (D-026 point 5).** Install a filter on the `uvicorn.access` logger when `main` loads. For a request line that carries a `t` query parameter, it replaces the value with `[redacted]`. Every other part of the line stays as it was. The file route logs no token.
+6. **`docker-compose.yml`.**
+   - Add a named volume `files-data`.
+   - The `api` service mounts it at `/data` read-only and gets `DATA_DIR: /data`.
+   - Do not touch `docker-compose.prod.yml` (M5, owner gate).
+
+No other new key. Nothing is hard-coded: the expiry comes from `VISITOR_TOKEN_TTL_HOURS`, the folder from `DATA_DIR`.
+
+**Acceptance tests.** The writer commits them on the branch before implementation. The route tests use the test Postgres (`db` fixture) and real files in a temporary `DATA_DIR`.
+
+`apps/api/tests/test_document_file.py`:
+
+- `R-ANS-07`, D-026 points 3 and 4:
+  - `test_a_source_link_from_an_answer_opens_the_pdf_without_any_header`
+  - `test_related_links_of_a_refusal_are_signed_too`
+  - `test_the_stored_message_keeps_unsigned_urls`
+  - `test_a_range_request_gets_only_the_asked_bytes`
+- `R-TEN-04`:
+  - `test_a_link_signed_for_one_tenant_does_not_open_a_document_of_another`
+  - `test_an_expired_link_is_not_found`
+  - `test_an_altered_link_is_not_found` (parametrized)
+  - `test_a_link_for_one_document_does_not_open_another_of_the_same_tenant`
+  - `test_a_valid_link_of_an_expired_sandbox_is_not_found`
+- `R-TEN-03`, file URL:
+  - `test_a_sandbox_link_opens_neither_another_sandbox_nor_a_showcase_file`
+- `R-TEN-03`, API:
+  - `test_a_question_through_one_sandbox_never_sees_another_sandbox`
+- D-026 point 2:
+  - `test_a_document_that_is_not_ready_is_not_served`
+  - `test_a_missing_file_is_not_found`
+  - `test_a_file_path_outside_the_tenant_directory_is_not_served`
+- D-026 point 5:
+  - `test_the_access_log_line_hides_the_token`
+  - `test_the_file_route_logs_no_token`
+- D-026 point 6:
+  - `test_the_data_dir_setting_defaults_to_slash_data`
+  - `test_the_api_container_mounts_the_files_read_only`
+
+`apps/api/tests/test_messages.py`: the writer changes one line of `test_the_exchange_is_stored_with_its_usage`. The stored sources are compared with the response sources after the signature is removed, because D-026 point 4 stores unsigned urls.
+
+**Verification.** From `apps/api`, with `docker compose up -d db`:
+- `uv run --env-file ../../.env pytest`: every test passes.
+- `uv run ruff check .` and `uv run ruff format --check .`: clean.
+- From the repository root: `docker compose config --quiet`.
+
+**Out of scope.**
+- The widget opening the link (T-030).
+- Uploads and the trial routes (T-033).
+- The production compose file and the reverse proxy logs (M5; see the note in `docs/PLAN.md`).
+- Any change to `verify.py`, `answer.py`, `search.py`, `providers.py` or `Ingestor` behavior.
+- A link revocation list: links expire on their own.
+
+## Spec check (implementer, before any code)
+
+## Handoff (implementer)
+
+## Review (reviewer)
