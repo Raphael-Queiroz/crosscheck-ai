@@ -88,46 +88,67 @@ Answered in the Spec section by the writer (What to build, item 2, "Types and nu
 **What changed.**
 - `apps/api/app/migrations/0001_initial.sql` — initial plain-SQL migration creating all eight data tables (`visitor`, `tenant`, `document`, `chunk`, `conversation`, `message`, `usage_counter`, `block_log`) with the columns, types, nullability, check constraints, `UNIQUE (id, tenant_id)` composite foreign keys, `ON DELETE CASCADE` / `ON DELETE SET NULL` actions, `vector({{EMBED_DIM}})` placeholder (no literal `768`), and explicit per-table `GRANT SELECT, INSERT, UPDATE, DELETE` to `app` and `maintenance` (nothing on `schema_migrations`).
 - `apps/api/app/migrate.py` — `migrate(admin_url, *, app_password, maintenance_password, embed_dim) -> list[str]` and `python -m app.migrate` CLI: installs the `vector` extension, idempotently creates/updates `owner` (`NOLOGIN`), `app` (`LOGIN NOBYPASSRLS`), and `maintenance` (`LOGIN BYPASSRLS`) using `psycopg.sql.Literal` for passwords and refreshing passwords on every run, grants `USAGE, CREATE` on `public` to `owner` and `USAGE` to `app, maintenance`, creates `public.schema_migrations` owned by `owner` (revoking access from `PUBLIC, app, maintenance`), and applies pending `*.sql` migrations in name order, each in its own transaction under `SET LOCAL ROLE owner`. CLI checks `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD`, and `EMBED_DIM`, fails naming missing keys, prints applied file names, and redacts URLs/passwords from error output.
+- `apps/api/tests/test_migrate.py` *(rework round 1)* — unit tests (no database required) covering `render_migration` placeholder substitution and invalid `embed_dim` validation (`0`, `-1`, `bool`, non-int), `migrate()` upfront argument validation, `main(env=...)` with all/partial/blank missing keys, invalid `EMBED_DIM` values, applied/empty migration output, and stderr redaction of the admin URL (including URL-encoded, decoded, and malformed URL cases) and both role passwords when `app.migrate.migrate` raises an error.
 - `docker-compose.yml` — publishes `127.0.0.1:5432:5432` on `db`, adds one-shot `migrate` service (`python -m app.migrate`, waiting on healthy `db`), switches `api` to connect as role `app` (`APP_DB_PASSWORD`) and wait on `migrate` (`service_completed_successfully`) and healthy `db`.
 - `.env.example` — adds empty `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD`, `DATABASE_URL_ADMIN`, and `EMBED_DIM` with one-line comments, and updates the `DATABASE_URL` comment to note the `app` role.
 - `.github/workflows/ci.yml` — adds the `pgvector/pgvector:0.8.7-pg18` service with health check and port `5432:5432` plus job-level `env` (`DATABASE_URL_ADMIN`, throwaway passwords, `EMBED_DIM: "768"`) to the `api` job only.
 - `AGENTS.md` — section 8 adds `uv run python -m app.migrate` and updates the `uv run pytest` note with the four env vars and `uv run --env-file ../../.env pytest`.
 
-**Verification output.**
+**Verification output (rework round 1).**
 - `uv run --directory apps/api ruff check .` (exit 0):
   ```
   All checks passed!
   ```
 - `uv run --directory apps/api ruff format --check .` (exit 0):
   ```
-  10 files already formatted
+  11 files already formatted
   ```
-- `uv run --directory apps/api pytest` (exit 1 in headless sandbox — non-database tests pass; database tests fail at the `db` fixture without Postgres and the four env keys, as expected under Headless mode):
+- `uv run --directory apps/api pytest tests/test_migrate.py -v` (exit 0):
   ```
-  tests\test_env_example.py .                                              [  6%]
-  tests\test_health.py ..                                                  [ 18%]
+  tests/test_migrate.py::test_render_migration_replaces_embed_dim_placeholder PASSED [  4%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[0] PASSED [  9%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[-1] PASSED [ 13%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[True] PASSED [ 18%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[False] PASSED [ 22%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[768] PASSED [ 27%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[768.0] PASSED [ 31%]
+  tests/test_migrate.py::test_render_migration_rejects_invalid_embed_dim[None] PASSED [ 36%]
+  tests/test_migrate.py::test_migrate_rejects_invalid_arguments[kwargs0-admin_url] PASSED [ 40%]
+  tests/test_migrate.py::test_migrate_rejects_invalid_arguments[kwargs1-app_password] PASSED [ 45%]
+  tests/test_migrate.py::test_migrate_rejects_invalid_arguments[kwargs2-maintenance_password] PASSED [ 50%]
+  tests/test_migrate.py::test_migrate_rejects_invalid_arguments[kwargs3-positive integer] PASSED [ 54%]
+  tests/test_migrate.py::test_main_reports_all_missing_env_keys PASSED     [ 59%]
+  tests/test_migrate.py::test_main_reports_only_missing_or_blank_env_keys PASSED [ 63%]
+  tests/test_migrate.py::test_main_rejects_invalid_embed_dim[abc] PASSED   [ 68%]
+  tests/test_migrate.py::test_main_rejects_invalid_embed_dim[0] PASSED     [ 72%]
+  tests/test_migrate.py::test_main_rejects_invalid_embed_dim[-8] PASSED    [ 77%]
+  tests/test_migrate.py::test_main_rejects_invalid_embed_dim[768.5] PASSED [ 81%]
+  tests/test_migrate.py::test_main_prints_applied_migrations PASSED        [ 86%]
+  tests/test_migrate.py::test_main_prints_notice_when_no_new_migrations PASSED [ 90%]
+  tests/test_migrate.py::test_main_redacts_admin_url_and_passwords_on_failure PASSED [ 95%]
+  tests/test_migrate.py::test_main_redacts_secrets_when_admin_url_is_malformed PASSED [100%]
+
+  ============================= 22 passed in 0.05s ==============================
+  ```
+- `uv run --directory apps/api pytest` (exit 1 in headless sandbox — all 25 non-database tests pass; the 13 database tests in `tests/test_schema.py` fail at the `db` fixture without Postgres and the four env keys, as expected under Headless mode):
+  ```
+  tests\test_env_example.py .                                              [  2%]
+  tests\test_health.py ..                                                  [  7%]
+  tests\test_migrate.py ......................                             [ 65%]
   tests\test_schema.py EEEEEEEEEEEEE                                       [100%]
   ...
   E           Failed: Database tests need these environment variables: ['DATABASE_URL_ADMIN', 'APP_DB_PASSWORD', 'MAINTENANCE_DB_PASSWORD', 'EMBED_DIM']
   ...
-  =================== 3 passed, 1 warning, 13 errors in 0.80s ===================
+  ================== 25 passed, 1 warning, 13 errors in 0.91s ===================
   ```
-- `uv run --directory apps/api python -m app.migrate` (exit 1, missing env check):
-  ```
-  Missing required environment variables: DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM
-  ```
-- In-memory self-check via `uv run --directory apps/api python -c "..."` exercising `render_migration`, `0001_initial.sql` placeholder check, input validation, `_ensure_roles` `CREATE ROLE`/`ALTER ROLE` with `psycopg.sql.Literal` quoting, sorted migration ordering/skipping under `SET LOCAL ROLE owner`, and CLI missing-key/invalid-`EMBED_DIM`/secret-redaction paths (exit 0):
-  ```
-  ALL SELF-CHECKS PASSED
-  ```
-- Database tests against real Postgres (`uv run --env-file ../../.env pytest` in `apps/api`) and `docker compose up --build` + `GET /health`: Not run (headless sandbox cannot start Postgres or Docker; for the reviewer to run).
+- Database tests against real Postgres (`uv run --env-file ../../.env pytest` in `apps/api`) and `docker compose up --build` + `GET /health`: Not run in headless sandbox (cannot start Postgres or Docker; for the reviewer to re-verify).
 
 **Deviations from the spec.** None.
 
 **Notes.**
 - Postgres 15+ (including Postgres 18) does not grant `CREATE` on schema `public` to `PUBLIC`; `_ensure_roles` explicitly grants `USAGE, CREATE ON SCHEMA public TO owner` so `SET LOCAL ROLE owner` can create `schema_migrations` and the application tables in `public`, while `app` and `maintenance` receive `USAGE` only.
 - `chunk.document_id` and `message.conversation_id` are `uuid NOT NULL` so Postgres `MATCH SIMPLE` composite foreign keys cannot be bypassed with a NULL parent ID.
-- Attempting to add unit tests under `apps/api/tests/test_migrate.py` for the new CLI/validation/redaction/role-escaping branches in `app/migrate.py` was blocked by the headless session's `write_file` deny rule on `apps/api/tests/` (`Permission denied for write_file(.../apps/api/tests/test_migrate.py). Matches user-configured deny rule.`). Those branches were verified with the in-memory self-check above; the reviewer can add unit tests under `apps/api/tests/` if desired.
+- Rework round 1 added `apps/api/tests/test_migrate.py` only; no existing test files or application files were modified.
 - Unstaged changes are left in the working tree on `feat/T-010-schema-migrations` for the orchestrator to commit and review.
 
 ## Review (reviewer)
