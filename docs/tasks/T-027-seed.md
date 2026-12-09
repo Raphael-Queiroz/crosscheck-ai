@@ -38,7 +38,7 @@ It refuses bad inputs before it touches the database, and a second run changes n
      - a source page does not fit one PDF page (say which file and which page);
      - the page count differs from the entry's `pages`.
    - `estimate_seed(*, seed_dir, golden_dir, cache_dir, fetch, chunk_chars, chunk_overlap, price_in) -> Estimate` runs D-027 points 2 and 6 for both tenants and touches no database.
-     - `Estimate` has `documents`, `pages`, `characters`, `chunks`, `tokens` and `cost_usd`.
+     - `Estimate` has `documents`, `pages`, `characters`, `chunks`, `tokens`, `cost_usd`, and `by_document` (slug to cost in USD; the values add up to `cost_usd`), so the cost of a retry after a failure can be read off.
      - `characters` is the total length of the chunk texts that would be embedded.
      - `tokens = characters // 4`.
      - `cost_usd = tokens * price_in / 1_000_000`.
@@ -46,6 +46,7 @@ It refuses bad inputs before it touches the database, and a second run changes n
      - `SeedReport` has at least `added`, `skipped` and `ready`; `ready` is the number of seed documents in `ready` at the end of the run (spec check 2, answer a: 7 on both runs of the tests).
      - It processes the pending documents with `Ingestor.run_once` until no pending document is left.
      - If any document of the seed ends `failed`, it raises `SeedError`.
+     - `retry_failed: bool = False` (D-027 point 4). Without it, a seed document found `failed` or `processing` at the start stops the run with a `SeedError` that names each such document and says to rerun with `--retry-failed`. With it, those documents go back to `pending` (maintenance role) and are processed again; nothing else is retried.
    - `fetch(url: str, destination: Path) -> None` downloads one file. The command passes a real downloader. Use `urllib`, with the `User-Agent` of `app.providers.USER_AGENT`, writing to a temporary name, then renaming. Tests pass a fake.
    - Cache layout:
      - `<cache_dir>/aviation/<slug>.pdf` for the downloads;
@@ -53,9 +54,9 @@ It refuses bad inputs before it touches the database, and a second run changes n
      - `golden_check` runs on each of these folders.
      - A tenant's `documents:` field in `tenants.yaml` says where its documents come from: `clinic` for `seed/clinic/`, `manifest` for `seed/manifest.yaml`.
    - `DocumentMeta` takes `title`, `source_url` (the `url`, aviation only), `revision`, `effective_date` and `language` from the YAML.
-2. **Command.** `python -m app.seed [--estimate] [--data-dir PATH] [--cache-dir PATH]`, run from `apps/api`.
+2. **Command.** `python -m app.seed [--estimate] [--retry-failed] [--data-dir PATH] [--cache-dir PATH]`, run from `apps/api`. `--estimate` prints the per-document costs as well as the totals.
    - Defaults: `DATA_DIR` from `Settings`, and `<repository>/seed/.cache`. The seed and golden folders are those of the repository.
-   - Configuration (spec check 1, answer a): the command does not build `Settings()`, which needs API-only keys. It reads `CHUNK_CHARS`, `CHUNK_OVERLAP` and, without `--data-dir`, `DATA_DIR` from the environment, with defaults taken from `Settings.model_fields[...].default` and the same validation as `Settings`. A full run also reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` and `ProviderSettings()`. `--estimate` reads only `CHUNK_CHARS`, `CHUNK_OVERLAP` and `EMBED_PAID_PRICE_IN` (required, finite, `>= 0`).
+   - Configuration (spec check 1 answer a, changed by the owner, D-027 point 8): move `chunk_chars`, `chunk_overlap` and `data_dir`, with their validators, from `Settings` into a new base class `IndexingSettings(BaseSettings)` in `config.py`; `Settings` extends it, so the API keeps the same fields. The seed builds `IndexingSettings()` (it never builds `Settings()`, which needs API-only keys) and copies no default. A full run also reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` and `ProviderSettings()`. `--estimate` reads `IndexingSettings()` and `EMBED_PAID_PRICE_IN` only (required, finite, `>= 0`).
    - Embedding uses `ProviderLayer.embed_documents` with a `PgUsageStore`, like `ingest.main`.
    - It prints a short summary. It never prints a URL with credentials or any key.
    - `--estimate` needs no database URL and no provider key.
@@ -76,7 +77,9 @@ Nothing is hard-coded except the D-027 layout constants: page size, margins, fon
   - `R-ING-06`: `test_seed_builds_both_showcase_tenants`, `test_running_seed_twice_changes_nothing`, `test_seed_brings_an_edited_tenant_back_to_the_file`.
   - `R-ING-03`: `test_seeded_documents_record_their_metadata`.
   - D-027 points 2 and 4: `test_a_wrong_hash_aborts_with_an_error_and_writes_nothing`, `test_a_cached_file_with_a_wrong_hash_is_downloaded_again`, `test_a_golden_quote_missing_from_the_pdfs_aborts_before_the_database`, `test_a_failed_seed_document_stops_a_rerun`.
+  - D-027 point 4: `test_only_the_retry_flag_processes_a_stopped_document_again` (`failed` and `processing`).
   - D-027 point 6: `test_the_estimate_writes_nothing_and_calls_no_provider`.
+  - D-027 point 8: `test_the_seed_reads_the_api_setting_definitions`.
 - `apps/api/tests/test_isolation.py`: `seed.py` is allowed to read the maintenance credentials.
 
 **Verification.** From `apps/api`, with `docker compose up -d db`:
@@ -103,7 +106,7 @@ Nothing is hard-coded except the D-027 layout constants: page size, margins, fon
    - **(a)** the total number of seed documents in `status = 'ready'` at the end of the run (`7` on run 1, `7` on run 2), or
    - **(b)** the number of documents transitioned to `ready` during this run (`7` on run 1, `0` on run 2)?
 
-**Writer's answers (2026-12-09).** 1: (a). 2: (a). Spec items 1 and 2 updated.
+**Writer's answers (2026-12-09).** 1: (a), then changed by the owner to one shared definition (`IndexingSettings`, D-027 point 8). 2: (a). Spec items 1 and 2 updated. The owner also renamed the aviation tenant, set the public keys and notices (D-027 point 9) and asked for `--retry-failed` (D-027 point 4).
 
 ## Handoff (implementer)
 

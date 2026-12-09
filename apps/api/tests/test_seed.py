@@ -118,7 +118,7 @@ def seed(db, tree):
     """seed(fetch=None) -> (report, fetch, embed); removes the showcase tenants afterwards."""
     fetch, embed = Fetch(tree["served"]), Embed(db.embed_dim)
 
-    def run(fetch=fetch):
+    def run(fetch=fetch, retry_failed=False):
         report = run_seed(
             seed_dir=tree["seed_dir"],
             golden_dir=tree["golden_dir"],
@@ -131,6 +131,7 @@ def seed(db, tree):
             chunk_chars=1000,
             chunk_overlap=150,
             fetch=fetch,
+            retry_failed=retry_failed,
         )
         return report, fetch, embed
 
@@ -221,8 +222,8 @@ def test_seed_builds_both_showcase_tenants(seed, db, tree):
         "FROM tenant WHERE slug IN ('clinic', 'aviation') ORDER BY slug",
     )
     assert [t[:5] for t in tenants] == [
-        ("aviation", "FAA Maintenance Library", "showcase", "en", "pk_showcase_aviation"),
-        ("clinic", "Clínica Serra Clara", "showcase", "pt", "pk_showcase_clinic"),
+        ("aviation", "Ridgeline Aero Maintenance", "showcase", "en", "pk_aviation_demo"),
+        ("clinic", "Clínica Serra Clara", "showcase", "pt", "pk_clinic_demo"),
     ]
     for tenant in tenants:
         assert tenant[5] == ["*"]
@@ -347,10 +348,45 @@ def test_a_failed_seed_document_stops_a_rerun(seed, db):
         )
     before = counts(db)
 
-    with pytest.raises(SeedError, match="Corrosion Circular"):
+    with pytest.raises(SeedError, match="Corrosion Circular") as refused:
         seed()
 
+    assert "--retry-failed" in str(refused.value)
     assert counts(db) == before
+
+
+def chunk_count(db, title):
+    return rows(
+        db,
+        "SELECT count(*) FROM chunk c JOIN document d ON d.id = c.document_id WHERE d.title = %s",
+        title,
+    )[0][0]
+
+
+@pytest.mark.parametrize("left_as", ["failed", "processing"])
+def test_only_the_retry_flag_processes_a_stopped_document_again(seed, db, left_as):
+    _, _, embed = seed()
+    expected = chunk_count(db, "Corrosion Circular")
+    with psycopg.connect(db.admin) as connection:
+        connection.execute(
+            "UPDATE document SET status = %s WHERE title = 'Corrosion Circular'", (left_as,)
+        )
+        connection.execute(
+            "DELETE FROM chunk WHERE document_id = "
+            "(SELECT id FROM document WHERE title = 'Corrosion Circular')"
+        )
+
+    with pytest.raises(SeedError, match="--retry-failed"):
+        seed()
+    before = embed.texts
+    report, _, _ = seed(retry_failed=True)
+
+    status = rows(db, "SELECT status FROM document WHERE title = 'Corrosion Circular'")
+    assert status == [("ready",)]
+    assert chunk_count(db, "Corrosion Circular") == expected
+    # Only the stopped document is embedded again; the six ready ones are skipped.
+    assert embed.texts - before == expected
+    assert report.ready == 7
 
 
 # --- D-027 point 6: estimate before any paid call ---------------------------------------------
@@ -376,3 +412,25 @@ def test_the_estimate_writes_nothing_and_calls_no_provider(db, tree):
     assert estimate.chunks > 0
     assert estimate.tokens == estimate.characters // 4
     assert estimate.cost_usd == pytest.approx(estimate.tokens * 0.15 / 1_000_000)
+    assert len(estimate.by_document) == 7
+    assert "faa-handbook" in estimate.by_document
+    assert sum(estimate.by_document.values()) == pytest.approx(estimate.cost_usd)
+
+
+# --- D-027 point 8: one definition of the indexing settings ------------------------------------
+
+
+def test_the_seed_reads_the_api_setting_definitions(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.config import IndexingSettings, Settings
+
+    assert issubclass(Settings, IndexingSettings)
+    for name in ("chunk_chars", "chunk_overlap", "data_dir"):
+        assert name in IndexingSettings.model_fields
+    for name in ("database_url", "session_secret", "turnstile_secret"):
+        assert name not in IndexingSettings.model_fields
+    monkeypatch.setenv("CHUNK_CHARS", "200")
+    monkeypatch.setenv("CHUNK_OVERLAP", "200")
+    with pytest.raises(ValidationError):
+        IndexingSettings()
