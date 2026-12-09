@@ -476,7 +476,35 @@ test("an error outcome keeps the question in the input and Try again sends it ag
   await expect(page.getByPlaceholder("Type your question…")).toHaveValue("What about records?");
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("Total time in service must be kept permanently.")).toBeVisible();
-  expect(recorded.messages[1].postDataJSON()).toEqual({ question: "What about records?" });
+  // The error response still names its conversation (the API stores the turn), so the retry continues it.
+  expect(recorded.messages[1].postDataJSON()).toEqual({
+    question: "What about records?",
+    conversation_id: "11111111-1111-4111-8111-111111111111",
+  });
+});
+
+test("a 401 on a question gets a new token and retries once without the old conversation id", async ({
+  page,
+}) => {
+  const recorded = await setup(page, {
+    storedToken: "v1.stored",
+    onMessage: (_request, index) => (index === 1 ? 401 : answered()),
+  });
+  await open(page);
+  await ask(page, "First question?");
+  await expect(page.getByText("Total time in service must be kept permanently.")).toHaveCount(1);
+  await ask(page, "Second question?");
+  await expect(page.getByText("Total time in service must be kept permanently.")).toHaveCount(2);
+
+  expect(recorded.visitors).toHaveLength(1);
+  expect(recorded.messages).toHaveLength(3);
+  expect(recorded.messages[1].postDataJSON()).toEqual({
+    question: "Second question?",
+    conversation_id: "11111111-1111-4111-8111-111111111111",
+  });
+  // A new token is a new visitor, and the API refuses another visitor's conversation.
+  expect(recorded.messages[2].headers()["authorization"]).toBe("Bearer v1.new-1");
+  expect(recorded.messages[2].postDataJSON()).toEqual({ question: "Second question?" });
 });
 
 test("an HTTP failure shows the error state", async ({ page }) => {
@@ -527,7 +555,8 @@ for (const viewport of [
         }),
     });
     await open(page);
-    await ask(page, `Question ${LONG_WORD}`);
+    // Within QUESTION_MAX_CHARS (120) and still far wider than the panel if it did not wrap.
+    await ask(page, `Question ${"x".repeat(100)}`);
     await expect(page.getByTestId("source-card")).toHaveCount(1);
 
     const box = await page.getByTestId("panel").boundingBox();

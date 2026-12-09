@@ -1,6 +1,6 @@
 # T-030 — Embed page and chat interface
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation)
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -35,7 +35,7 @@
 3. **Visitor token.** Stored in `localStorage` under `crosscheck.visitor_token`, never in a cookie.
    - No stored token: load `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`, call `turnstile.render(container, { sitekey, callback })`, then `POST /v1/visitors` with `{"turnstile_token": <token>}`, store `visitor_token`.
    - Every `/v1/assistants/...` request sends `Authorization: Bearer <token>`.
-   - A `401` on any of them: remove the stored token, get a new one as above (render again or `turnstile.reset`), and retry that request once. A second `401`, or a failed `POST /v1/visitors`, shows the error state.
+   - A `401` on any of them: remove the stored token, get a new one as above (render again or `turnstile.reset`), and retry that request once. A new token is a new visitor, and the API answers `404` to another visitor's conversation, so replacing the token also clears the conversation id: a retried question is sent without `conversation_id` and starts a new conversation (spec check, point 3). A second `401`, or a failed `POST /v1/visitors`, shows the error state.
    - When Turnstile shows a visible challenge, it appears in place of the suggestions (ui-brief 2.2).
 
 4. **Config.** `GET /v1/assistants/<key>`. `locale` `"pt"` selects the Portuguese strings of ui-brief section 7, any other value the English ones. `name` fills `{name}`. `notices` are not shown in the panel (the demo pages show them, T-032). An unknown key (`404`) or another failure shows the error state.
@@ -44,7 +44,7 @@
    - Empty state: `widget.suggestions` and one button per suggested question; a click sends that question.
    - Input: a text box with `widget.placeholder`, a Send button (`widget.send`), and the counter `widget.counter` with `{max}` = `QUESTION_MAX_CHARS`. Send is disabled when the question is blank after trimming or longer than the maximum (counted in characters, as the API does, D-025). Enter sends; Shift+Enter adds a new line.
    - Each turn shows the question after `widget.you`.
-   - `POST /v1/assistants/<key>/messages` body: `{"question": ...}` for the first question of the panel, then `{"question": ..., "conversation_id": <from the last response>}`. The conversation id lives in memory only.
+   - `POST /v1/assistants/<key>/messages` body: `{"question": ...}` for the first question of the panel, then `{"question": ..., "conversation_id": <from the last response>}`. Every `200` response sets the conversation id, `outcome: "error"` included: the API stores that turn in the conversation it names (spec check, point 2). The conversation id lives in memory only.
    - Close and Esc both post `{ type: "crosscheck:close" }` to `window.parent` with target origin `"*"` (the message carries no data). `widget.js` (T-031) will listen for it.
    - Focus: every control reachable by keyboard with a visible focus ring; the input gets focus once the panel is ready.
 
@@ -66,7 +66,7 @@
 
 11. **Components.** shadcn/ui (architecture section 1) on Tailwind CSS v4: set them up with `shadcn init` and add only the components the panel uses. Keep the home page working. Allowed new runtime packages: those `shadcn init` and `shadcn add` install (`tailwindcss`, `@tailwindcss/postcss`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`, `tw-animate-css`, `radix-ui` or `@radix-ui/*`). List each package you add with its license in the Handoff; if a license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL, stop and say so. No font package and no `next/font/google` (it downloads at build time); the system font stack stays.
 
-12. **Configuration.** `TURNSTILE_SITE_KEY` (new, public site key) and `QUESTION_MAX_CHARS` (existing) reach the `web` service in `docker-compose.yml`: `TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-1x00000000000000000000AA}` (Cloudflare's always-pass test site key, development only) and `QUESTION_MAX_CHARS: ${QUESTION_MAX_CHARS:-500}`. Add `TURNSTILE_SITE_KEY` with a comment to the root `.env.example` and to `apps/web/.env.example`. Do not touch `docker-compose.prod.yml`. Keep `apps/api/tests/test_env_example.py` passing.
+12. **Configuration.** `TURNSTILE_SITE_KEY` (new, public site key) and `QUESTION_MAX_CHARS` (existing) reach the `web` service in `docker-compose.yml`: `TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-1x00000000000000000000AA}` (Cloudflare's always-pass test site key, development only) and `QUESTION_MAX_CHARS: ${QUESTION_MAX_CHARS:-500}`. Add `TURNSTILE_SITE_KEY` with a comment to the root `.env.example`, and `TURNSTILE_SITE_KEY` and `QUESTION_MAX_CHARS` (default 500, architecture section 9), each with a comment, to `apps/web/.env.example` (spec check, point 4). Do not touch `docker-compose.prod.yml`. Keep `apps/api/tests/test_env_example.py` passing.
 
 **Acceptance tests.** Committed on the branch by the writer before implementation. They run with `npm run test:e2e` (Playwright, `apps/web/playwright.config.ts`): `next dev` on port 3100 with `QUESTION_MAX_CHARS=120`, and a fake API (`apps/web/tests/fake-api.mjs`) on port 3101 that echoes each request.
 - `apps/web/tests/proxy.spec.ts` — `/v1` requests reach `API_URL` with method, path, query, `Authorization`, `Range`, body; status and headers come back (2 tests).
@@ -78,9 +78,10 @@
   - Usage line `1.8 s · 3,160 tokens · free`; model text with HTML tags shown as inert text.
   - `partially_verified`, both refusals with related links, `limit_reached` with the input disabled, `error` outcome and HTTP 500 with Try again.
   - Close and Esc post `crosscheck:close`.
+  - A `401` on a question gets a new token and retries once without the old `conversation_id`.
   - `R-WID-05`: at 360×640, 400×640 and 1440×900 the panel fills the viewport, no horizontal scroll with 240-character words, input and Send inside the viewport.
 
-Confirmed before implementation: `23 failed` (the proxy answers `404`; `getByTestId('panel')` is not found because `/embed/<key>` does not exist). `npm run lint` and `npm run typecheck` pass with the tests in place.
+Confirmed before implementation: `24 failed` (after the spec check answers; `23 failed` before) (the proxy answers `404`; `getByTestId('panel')` is not found because `/embed/<key>` does not exist). `npm run lint` and `npm run typecheck` pass with the tests in place.
 
 **Verification.** From `apps/web`:
 - `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`: clean.
@@ -94,6 +95,26 @@ Confirmed before implementation: `23 failed` (the proxy answers `404`; `getByTes
 - Any call to a real provider, the real API or Cloudflare from tests.
 
 ## Spec check (implementer, before any code)
+
+1. **`R-WID-05` acceptance tests send a 249-character question while `QUESTION_MAX_CHARS=120` disables Send.** `apps/web/playwright.config.ts:38` sets `QUESTION_MAX_CHARS: "120"`, and spec item 5 plus `apps/web/tests/embed.spec.ts:244-246` require `Send` to be disabled whenever the question exceeds 120 characters. However, `apps/web/tests/embed.spec.ts:65` sets `LONG_WORD = "x".repeat(240)` and line 530 runs ``await ask(page, `Question ${LONG_WORD}`)`` (249 characters) across all three `R-WID-05` tests (360, 400 and 1440 px). Because `ask()` (`embed.spec.ts:162-165`) clicks `Send`, which is disabled at 249 > 120 characters, those three tests cannot pass as written (and the implementer cannot edit acceptance tests). Which fix should be applied?
+   - **(a)** Keep `LONG_WORD` (240 chars) in the mocked `statements`, `title` and `quote`, and shorten the question sent at `embed.spec.ts:530` to fit within `QUESTION_MAX_CHARS=120` (for example `` `Question ${"x".repeat(100)}` ``, 109 chars, which is still far wider than 400 px if unwrapped), or
+   - **(b)** Raise `QUESTION_MAX_CHARS` in `playwright.config.ts:38` (and the `120`/`121` assertions in `embed.spec.ts:237-246`) to at least 260 (still distinct from the 500 default).
+
+2. **`conversation_id` on an `outcome: "error"` response.** Spec item 5 states that `POST /v1/assistants/<key>/messages` sends `{"question": ...}` for the first question, then `{"question": ..., "conversation_id": <from the last response>}`. The real API (`apps/api/app/main.py:278-341`) returns a `conversation_id` even when `outcome` is `"error"`, and `apps/web/tests/embed.spec.ts:469` returns `answered({ outcome: "error", ... })`, which includes `conversation_id: "11111111-1111-4111-8111-111111111111"`. Yet `embed.spec.ts:479` asserts that clicking `Try again` sends `{ question: "What about records?" }` without `conversation_id`. Which behavior is expected?
+   - **(a)** Do not store or overwrite `conversation_id` from a response with `outcome === "error"` (leaving it unset if turn 1 errored, and keeping any earlier `conversation_id` if a later turn errored), matching `embed.spec.ts:479`, or
+   - **(b)** Store `conversation_id` from every `200` response (including `outcome: "error"`) and update `embed.spec.ts:479`.
+
+3. **Retrying `POST /v1/assistants/<key>/messages` after a `401` token refresh when `conversation_id` is set.** Spec item 3 states that on a `401` from any `/v1/assistants/...` request, the panel removes the stored token, gets a new one via Turnstile and `POST /v1/visitors`, and retries that request once. In `apps/api/app/main.py:142-146`, `POST /v1/visitors` always inserts a new `visitor` row with a new `visitor_id`; in `main.py:245-251`, `POST /v1/assistants/{key}/messages` checks `WHERE id = %s AND tenant_id = %s AND visitor_id = %s` and returns `404` if the conversation belongs to a different visitor. So if a token expires mid-session after turn 1 and the panel retries `POST /v1/assistants/<key>/messages` with the new token and the old `conversation_id`, the API will return `404`. Should the `401` refresh:
+   - **(a)** Clear the in-memory `conversation_id` when replacing the visitor token so the retried `POST /v1/assistants/<key>/messages` omits `conversation_id` and starts a new conversation under the new visitor, or
+   - **(b)** Keep the old `conversation_id` in the retry (accepting a `404` error state when a token expires mid-conversation)?
+
+4. **`QUESTION_MAX_CHARS` in `apps/web/.env.example`.** Spec item 2 requires `/embed/<key>` to fail with a server error when either `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` is missing ("there is no default in code"). Spec item 12 asks to add `TURNSTILE_SITE_KEY` to root `.env.example` (which already lists `QUESTION_MAX_CHARS=` on line 39) and to `apps/web/.env.example` (which currently lists only `API_URL=`). Should `QUESTION_MAX_CHARS=` also be added with a comment to `apps/web/.env.example` so running `npm run dev` from that file can load `/embed/<key>`?
+
+**Writer's answers to the spec check (2026-12-09).** The Spec above is edited to match.
+1. Option (a). The test bug was the writer's: the `R-WID-05` tests now send `Question ` plus 100 characters (within 120); the mocked statement, title and quote keep the 240-character word.
+2. Option (b). Every `200` response sets the conversation id, `outcome: "error"` included. `embed.spec.ts` now expects the Try again request to carry it.
+3. Option (a). Replacing the token clears the conversation id. New test: `a 401 on a question gets a new token and retries once without the old conversation id`.
+4. Yes: `apps/web/.env.example` gets `QUESTION_MAX_CHARS` as well, with a comment.
 
 ## Handoff (implementer)
 
