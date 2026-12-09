@@ -30,7 +30,7 @@ One model, free key first and paid key second (`R-LLM-05`).
 | `EMBED_PAID_API_KEY` | Google AI Studio, paid tier "Pago 1" (same key as `GEMINI_PAID_API_KEY`) | `gemini-embedding-001` | `https://generativelanguage.googleapis.com/v1beta/openai/` | 3,000 | Unlimited | 1,000,000 | Not used for training. | $0.15 | 2026-12-08 |
 
 **T-004 embedding findings (`gemini-embedding-001`):**
-- **Recommended `EMBED_DIM` = `768`** (default when `dimensions` is omitted is **3,072**, confirmed on both `EMBED_API_KEY` and `EMBED_PAID_API_KEY` in run 1; paid call latency 741 ms, free 3-sentence latency 648 ms in run 1 / 975 ms in run 2). In run 2, passing `dimensions: 768` on the free key was accepted (HTTP 200, returned 768 dimensions, 416 ms); one owner-approved paid call on `EMBED_PAID_API_KEY` with `dimensions: 768` also returned 768 dimensions (HTTP 200, 856 ms) and slightly widened cross-language separation while cutting vector storage by 4×. T-021 must send `dimensions: EMBED_DIM` explicitly on every embedding call.
+- **`EMBED_DIM` = `768`** (D-016) (default when `dimensions` is omitted is **3,072**, confirmed on both `EMBED_API_KEY` and `EMBED_PAID_API_KEY` in run 1; paid call latency 741 ms, free 3-sentence latency 648 ms in run 1 / 975 ms in run 2). In run 2, passing `dimensions: 768` on the free key was accepted (HTTP 200, returned 768 dimensions, 416 ms); one owner-approved paid call on `EMBED_PAID_API_KEY` with `dimensions: 768` also returned 768 dimensions (HTTP 200, 856 ms) and slightly widened cross-language separation while cutting vector storage by 4×. T-021 must send `dimensions: EMBED_DIM` explicitly on every embedding call.
 - **Cross-language cosine similarities (3-sentence check, free key):**
 
 | Dimension | PT ↔ EN translation | PT ↔ unrelated EN | EN translation ↔ unrelated EN | Separation margin (PT↔trans − PT↔unrel) |
@@ -81,9 +81,9 @@ The `crosscheck-paid` project is isolated from the free project. Billing is Clou
 
 ## Global daily ceilings
 
-**Active ceilings (T-002 / D-015, unchanged pending owner gate):** `GLOBAL_LLM_CALLS_PER_DAY` = **420**, `GLOBAL_EMBED_CALLS_PER_DAY` = **700**.
+**Active ceilings (D-016):** `GLOBAL_LLM_CALLS_PER_DAY` = **410**, `GLOBAL_EMBED_CALLS_PER_DAY` = **700**.
 
-T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measured **2,057** total tokens on `free-gemini` (Q-A; 1,932 on Q-B) and **2,302** on `free-groq` (Q-A; 2,129 on Q-B) — **30% to 41% below** the 3,300 estimate (>20% threshold) — and dropped `free-openrouter` (−50 RPD). The recomputed table below is proposed for owner approval in `docs/tasks/T-004-provider-smoke-test.md` (T-029 will re-check on real golden-set prompts):
+T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measured **2,057** total tokens on `free-gemini` (Q-A; 1,932 on Q-B) and **2,302** on `free-groq` (Q-A; 2,129 on Q-B) — **30% to 41% below** the 3,300 estimate (>20% threshold) — and dropped `free-openrouter` (−50 RPD). The recomputed table below was approved by the owner (D-016); T-029 re-checks it on real golden-set prompts:
 
 | Free slot | Binding daily limit | T-002 calls/day | T-004 recomputed calls/day |
 |---|---|---|---|
@@ -92,12 +92,12 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 | `free-openrouter` | 50 RPD (dropped in T-004) | 50 | 0 |
 | **Total** | — | **610** | **586** |
 
-- `GLOBAL_LLM_CALLS_PER_DAY`: active **420** (70% of 610 = 427, rounded down); **proposed 410** (70% of 586 = 410.2, rounded down) pending owner approval.
+- `GLOBAL_LLM_CALLS_PER_DAY` = **410** (70% of 586 = 410.2, rounded down; D-016). Before T-004 it was 420 (70% of 610).
 - `GLOBAL_EMBED_CALLS_PER_DAY` = **700** (70% of 1,000 RPD, unchanged). T-004 observed no `x-ratelimit*` headers; whether a batched call counts as 1 request or N requests against RPD remains to be checked on the owner's Google AI Studio dashboard.
 
 ## Notes for later tasks
 
-**Per-slot reasoning control and output-token limits (for T-021, proposed change to `architecture.md` and `R-ABU-08`).** T-004 showed that one global `ANSWER_MAX_OUTPUT_TOKENS` with no per-slot reasoning setting does not fit reasoning models: reasoning tokens (including hidden thinking tokens on Gemini) count toward `max_tokens`, and providers expose different parameter shapes (`reasoning_effort: "low"` on Google and Groq; `reasoning: {"effort": "low"}` on OpenRouter). Each slot in `LLM_SLOTS` and `JUDGE_SLOTS` needs its own optional reasoning parameters and its own optional output-token limit (defaulting to `ANSWER_MAX_OUTPUT_TOKENS` = 600 for answers, which worked 20/20 times on the two kept answer slots once `reasoning_effort: "low"` was passed, and 300 for judges).
+**Per-slot reasoning control and output-token limits (for T-021; in `architecture.md` section 7 and `R-ABU-08` since D-016).** T-004 showed that one global `ANSWER_MAX_OUTPUT_TOKENS` with no per-slot reasoning setting does not fit reasoning models: reasoning tokens (including hidden thinking tokens on Gemini) count toward `max_tokens`, and providers expose different parameter shapes (`reasoning_effort: "low"` on Google and Groq; `reasoning: {"effort": "low"}` on OpenRouter). Each slot in `LLM_SLOTS` and `JUDGE_SLOTS` needs its own optional reasoning parameters and its own optional output-token limit (defaulting to `ANSWER_MAX_OUTPUT_TOKENS` = 600 for answers, which worked 20/20 times on the two kept answer slots once `reasoning_effort: "low"` was passed, and 300 for judges).
 
 **`gemini-3.5-flash-lite` false refusals and `free-groq` quote fidelity (for T-021, T-024, T-029).** In run 1 (no `reasoning_effort` parameter), `gemini-3.5-flash-lite` returned `answerable: false` on the two-part cross-language question (Q-A) in **7 of 7 runs** (5/5 `free-gemini`, 2/2 `paid-gemini`) even though chunks 2 and 6 answered it. Passing `reasoning_effort: "low"` in run 2 on the identical prompt flipped `free-gemini` to **5/5 `answerable: true`** with 5/5 literal quotes verified (and 5/5 on Q-B). T-021 must set `reasoning_effort: "low"` on both Gemini answer slots, and T-024 / T-029 should verify undue-refusal rates on multi-part and cross-language queries. Separately, `free-groq` (`openai/gpt-oss-120b`) passed 10/10 schema checks with `reasoning_effort: "low"` but verified quotes in only 4/5 normalized (3/5 literal) on Q-A and 2/5 normalized (2/5 literal) on Q-B on the un-tuned smoke prompt; T-025's code verifier drops unverified quotes safely, and T-024 / T-029 should emphasize exact quoting and monitor Groq's citation/refusal rate.
 
@@ -113,9 +113,9 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 | `judge-gemini` | 10,000 RPD | 10,000 | 10,000 |
 | Answer slot pinned to `free-gemini` | 500 RPD, shared with the demo | 500 | 500 |
 
-- `judge-groq` remains the bound: active planning target is **90** questions per day (70% of 133); **proposed 120** questions per day (70% of 175 = 122.5, rounded down to the ten; or **100** at the 5-run mean, 70% of 153 = 107.1, rounded down to the ten) pending owner approval, assuming `free-groq` serves no demo traffic that day.
+- `judge-groq` remains the bound: plan with **100** questions per day (D-016; the owner chose the 5-run mean, 70% of 153 = 107.1, rounded down to the ten, over 120 at the median; before T-004 it was 90), assuming `free-groq` serves no demo traffic that day.
 - A golden set larger than the daily planning capacity needs a run spread over several days, or a third judge on another provider; the curation report (T-013, T-014) states which.
-- Paid cost of an evaluation run at T-004 measured tokens: `judge-gemini` costs about **$0.00062** per call (955 × $0.50 + 48.5 × $3.00 per million), so about **$0.06** for 90 questions or **$0.07** for 120 questions (vs $0.11 T-002 estimate for 90). Pinning the answer slot to `paid-gemini` adds about **$0.11** (90 questions) to **$0.15** (120 questions) at Q-A's $0.00126/answer. Both stay well within the prepaid budget. Whether the judges' spend counts toward `PAID_DAILY_CAP_USD` is decided in T-028.
+- Paid cost of an evaluation run at T-004 measured tokens: `judge-gemini` costs about **$0.00062** per call (955 × $0.50 + 48.5 × $3.00 per million), so about **$0.06** for 100 questions (vs $0.11 T-002 estimate for 90). Pinning the answer slot to `paid-gemini` adds about **$0.13** for 100 questions at Q-A's $0.00126/answer. Both stay well within the prepaid budget. Whether the judges' spend counts toward `PAID_DAILY_CAP_USD` is decided in T-028.
 
 ## Models seen and not used
 

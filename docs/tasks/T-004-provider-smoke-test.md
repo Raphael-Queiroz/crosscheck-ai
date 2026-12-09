@@ -1,6 +1,6 @@
 # T-004 — Provider smoke test: structured output and embeddings
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M0
 - **Critical:** no
 - **Implementer:** AGY

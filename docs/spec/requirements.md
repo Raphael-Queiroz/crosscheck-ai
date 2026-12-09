@@ -98,7 +98,7 @@ Crosscheck is a multi-tenant platform of customer-service assistants that can be
 | R-ABU-05 | When embedding quota runs low, new trial uploads stop before showcase questions do. | Test with ceilings set to force the order. |
 | R-ABU-06 | When any limit is reached the visitor gets a friendly message and a link to the demo video, never an error page. | Payload outcome `limit_reached`; browser test. |
 | R-ABU-07 | Every block is logged with its reason, and a daily count per reason can be queried. | Test. |
-| R-ABU-08 | Questions are limited to `QUESTION_MAX_CHARS`; answers to `ANSWER_MAX_OUTPUT_TOKENS`. | Tests. |
+| R-ABU-08 | Questions are limited to `QUESTION_MAX_CHARS`; answers to `ANSWER_MAX_OUTPUT_TOKENS`, or to the answer slot's `max_output_tokens` when it sets one. | Tests. |
 | R-ABU-09 | Each answer records tokens in, tokens out, estimated cost, latency and which provider slot answered, and shows time, tokens and cost under the answer. | Payload test and browser test. |
 | R-ABU-10 | Model output is rendered as text with bold and lists only: no HTML, no images, no links from the model. Source links are built by the server. | Test: output containing `<script>`, an image and a link renders as inert text. |
 

@@ -121,13 +121,13 @@ The visitor token is `v1.<visitor id>.<issued at>.<HMAC>` signed with `SESSION_S
 
 One module exposes `generate(messages, schema)` and `embed(texts)`.
 
-- **Answer slots** come from `LLM_SLOTS`, a JSON list. Each slot: `name`, `base_url`, `model`, `api_key_env`, `paid` (bool), `price_in`, `price_out` (USD per million tokens).
+- **Answer slots** come from `LLM_SLOTS`, a JSON list. Each slot: `name`, `base_url`, `model`, `api_key_env`, `paid` (bool), `price_in`, `price_out` (USD per million tokens), and two optional fields: `reasoning_params` (a JSON object merged into each request, for example `{"reasoning_effort": "low"}`) and `max_output_tokens` (overrides `ANSWER_MAX_OUTPUT_TOKENS` for that slot). Reasoning tokens count toward the output limit, so each reasoning model needs its own setting (T-004).
 - Free slots take turns per request. On HTTP 429 or 5xx the slot cools down for `LLM_SLOT_COOLDOWN_SECONDS` and the request moves on. The paid slot runs only when all free slots are cooling down, within the paid caps.
 - `LLM_PIN_SLOT` forces a single slot (used for the final evaluation and for recording the video).
-- **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, with `EMBED_API_KEY` first and `EMBED_PAID_API_KEY` second. There is no fallback to another embedding model.
-- **Judges** for the evaluation come from `JUDGE_SLOTS`, same shape, two slots from different providers.
+- **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, with `EMBED_API_KEY` first and `EMBED_PAID_API_KEY` second. Every request sends `dimensions: EMBED_DIM` and at most `EMBED_BATCH_SIZE` texts. There is no fallback to another embedding model.
+- **Judges** for the evaluation come from `JUDGE_SLOTS`, same shape, two slots from different providers. There is no global output limit for judges, so each judge slot sets `max_output_tokens`.
 
-Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002). Free slots: `free-gemini`, `free-groq`, `free-openrouter`; paid slot: `paid-gemini`; embeddings: `gemini-embedding-001` on the free and paid Google keys; judges: `judge-groq` and `judge-gemini`. T-004 confirms each slot.
+Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002). Free slots: `free-gemini`, `free-groq`; paid slot: `paid-gemini`; embeddings: `gemini-embedding-001` on the free and paid Google keys; judges: `judge-groq` and `judge-gemini`. T-004 confirmed each slot and dropped `free-openrouter` (D-016).
 
 ## 8. Ingestion and widget
 
@@ -160,14 +160,16 @@ Every limit is a key. The defaults below are development defaults; production va
 | `QUESTIONS_PER_IP_PER_DAY` | 40 | |
 | `QUESTION_MAX_CHARS` | 500 | |
 | `ANSWER_MAX_OUTPUT_TOKENS` | 600 | |
-| `GLOBAL_LLM_CALLS_PER_DAY` | 420 | 70% of the real free daily limit (`provider-limits.md`) |
+| `GLOBAL_LLM_CALLS_PER_DAY` | 410 | 70% of the real free daily limit (`provider-limits.md`) |
 | `GLOBAL_EMBED_CALLS_PER_DAY` | 700 | 70% of the real free daily limit (`provider-limits.md`) |
 | `GLOBAL_UPLOADS_PER_DAY` | 60 | |
 | `GLOBAL_UPLOAD_CHARS_PER_DAY` | 6000000 | |
 | `PAID_DAILY_CAP_USD` | 0.50 | |
 | `PAID_MAX_REQUEST_USD` | 0.01 | |
 | `LLM_SLOTS`, `LLM_PIN_SLOT`, `LLM_SLOT_COOLDOWN_SECONDS` | — | Section 7 |
-| `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
+| `EMBED_DIM` | 768 | Vector size requested from the embedding model (D-016) |
+| `EMBED_BATCH_SIZE` | 50 | Texts per embedding request; the provider refuses more than 100 (D-016) |
+| `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
 | `JUDGE_SLOTS` | — | Section 7 |
 | `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
 | `RETRIEVAL_MIN_SIMILARITY` | TBD after the first evaluation baseline | Evidence threshold |
