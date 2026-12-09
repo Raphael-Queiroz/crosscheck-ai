@@ -1,7 +1,9 @@
 """Implementer tests for T-021: branches the acceptance tests do not reach."""
 
+import http.client
 import io
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError
 
@@ -10,6 +12,7 @@ from pydantic import ValidationError
 
 from app import providers
 from app.providers import (
+    POSTGRES_INT_MAX,
     HttpResponse,
     LimitReached,
     ProviderError,
@@ -259,10 +262,8 @@ def test_empty_indexing_makes_no_call():
     [
         respond(400, {}),
         respond(401, {}),
-        respond(200, b"{"),
-        respond(200, {"data": [{"index": 0, "embedding": [0.1]}]}),
     ],
-    ids=["400", "401", "bad-json", "wrong-size"],
+    ids=["400", "401"],
 )
 def test_every_failed_paid_embedding_releases_its_reservation(answer):
     store = MemoryUsageStore()
@@ -377,3 +378,545 @@ def test_question_embedding_moves_to_the_paid_key_when_the_free_key_gives_no_ans
 
     assert providers_.embed_query("q").key == "paid"
     assert keys_used(transport) == [ENV["EMBED_API_KEY"], ENV["EMBED_PAID_API_KEY"]]
+
+
+# --- T-027a: embedding index shapes, HTTP 200 charging, usage bounds, scrubbing --------------
+
+
+def test_transport_read_failure_after_200_returns_empty_200_response(monkeypatch):
+    class Broken200:
+        status = 200
+        headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            raise http.client.IncompleteRead(b'{"data":')
+
+    monkeypatch.setattr(providers, "urlopen", lambda req, timeout: Broken200())
+
+    response = urllib_transport("https://x.example/embeddings", {}, {}, 5)
+
+    assert response == HttpResponse(200, {"content-type": "application/json"}, b"")
+
+
+def test_transport_read_failure_after_non_200_raises_transport_error(monkeypatch):
+    class Broken204:
+        status = 204
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            raise TimeoutError("mid-body timeout")
+
+    monkeypatch.setattr(providers, "urlopen", lambda req, timeout: Broken204())
+
+    with pytest.raises(TransportError, match="TimeoutError"):
+        urllib_transport("https://x.example/embeddings", {}, {}, 5)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_reason"),
+    [
+        ({"data": "not-a-list"}, "invalid data"),
+        ({"data": ["not-a-dict"]}, "invalid data item"),
+        ({"data": None}, "no data"),
+        ([1, 2, 3], "invalid response"),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [0.1] * EMBED_DIM},
+                    {"embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": None, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": False, "embedding": [0.1] * EMBED_DIM},
+                    {"index": True, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0.0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 1.0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": "0", "embedding": [0.1] * EMBED_DIM},
+                    {"index": "1", "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": -1, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "index out of range",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 2, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "index out of range",
+        ),
+        ({"data": [{"embedding": [0.1] * EMBED_DIM}]}, "wrong vector count"),
+        (
+            {"data": [{"embedding": "1234"}, {"index": 1, "embedding": [0.2] * EMBED_DIM}]},
+            "missing or invalid embedding",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [True, 0.1, 0.2, 0.3]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid embedding value",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": ["0.1", 0.2, 0.3, 0.4]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid embedding value",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [10**400, 0.1, 0.2, 0.3]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "non-finite embedding value",
+        ),
+    ],
+    ids=[
+        "data-not-list",
+        "data-item-not-dict",
+        "data-null",
+        "top-level-list",
+        "duplicate-zero-explicit-and-missing",
+        "duplicate-zero-both-missing",
+        "index-null",
+        "index-bool",
+        "index-float",
+        "index-str",
+        "duplicate-index",
+        "negative-index",
+        "index-too-large",
+        "wrong-vector-count",
+        "embedding-string",
+        "embedding-bool-item",
+        "embedding-str-item",
+        "embedding-huge-int",
+    ],
+)
+def test_malformed_embedding_shapes_are_provider_errors_that_keep_charge(payload, expected_reason):
+    store, clock = MemoryUsageStore(), Clock()
+    raw = json.dumps(payload).encode()
+    providers_, _ = layer(
+        settings([slot("a")]), lambda *_: respond(200, raw), store=store, clock=clock
+    )
+
+    with pytest.raises(ProviderError) as failure:
+        providers_.embed_documents(["first text", "second text"])
+
+    assert f"HTTP 200 ({expected_reason})" in str(failure.value)
+    assert store.paid_spent_micro_usd(clock()) > 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [
+            {"embedding": [1.0, 0.0, 0.0, 0.0]},
+            {"index": 1, "embedding": [2.0, 0.0, 0.0, 0.0]},
+            {"index": 2, "embedding": [3.0, 0.0, 0.0, 0.0]},
+        ],
+        [
+            {"index": 2, "embedding": [3.0, 0.0, 0.0, 0.0]},
+            {"embedding": [1.0, 0.0, 0.0, 0.0]},
+            {"index": 1, "embedding": [2.0, 0.0, 0.0, 0.0]},
+        ],
+    ],
+    ids=["missing-zero-in-order", "missing-zero-shuffled"],
+)
+def test_missing_index_counts_as_zero_and_places_vectors_by_index(data):
+    providers_, _ = layer(settings([slot("a")]), lambda *_: respond(200, {"data": data}))
+
+    vectors = providers_.embed_documents(["first", "second", "third"])
+
+    assert [vector[0] for vector in vectors] == [1.0, 2.0, 3.0]
+
+
+def test_explicit_zero_plus_two_missing_indexes_is_rejected_and_keeps_charge():
+    store, clock = MemoryUsageStore(), Clock()
+    answer = respond(
+        200,
+        {
+            "data": [
+                {"index": 0, "embedding": [1.0] * EMBED_DIM},
+                {"embedding": [2.0] * EMBED_DIM},
+                {"embedding": [3.0] * EMBED_DIM},
+            ]
+        },
+    )
+    providers_, _ = layer(settings([slot("a")]), lambda *_: answer, store=store, clock=clock)
+
+    with pytest.raises(ProviderError, match=r"HTTP 200 \(duplicate index\)"):
+        providers_.embed_documents(["first", "second", "third"])
+
+    assert store.paid_spent_micro_usd(clock()) > 0
+
+
+@pytest.mark.parametrize("raw_value", [b"NaN", b"Infinity", b"-Infinity"])
+def test_non_finite_embedding_values_are_rejected_and_keep_charge(raw_value):
+    store, clock = MemoryUsageStore(), Clock()
+    raw = b'{"data": [{"embedding": [' + raw_value + b", 0.1, 0.2, 0.3]}]}"
+    providers_, _ = layer(
+        settings([slot("a")]), lambda *_: respond(200, raw), store=store, clock=clock
+    )
+
+    with pytest.raises(ProviderError, match="HTTP 200"):
+        providers_.embed_documents(["single text"])
+
+    assert store.paid_spent_micro_usd(clock()) > 0
+
+
+def test_integer_embedding_values_without_index_are_converted_to_floats():
+    answer = respond(200, {"data": [{"embedding": [1, 0, -2, 3]}]})
+    providers_, _ = layer(settings([slot("a")]), lambda *_: answer)
+
+    vectors = providers_.embed_documents(["single text"])
+
+    assert vectors == [[1.0, 0.0, -2.0, 3.0]]
+    assert all(isinstance(v, float) for v in vectors[0])
+
+
+def test_paid_embedding_unreadable_200_uses_reported_usage_when_valid():
+    store, clock = MemoryUsageStore(), Clock()
+    answer = respond(200, {"data": [], "usage": {"prompt_tokens": 20_000}})
+    providers_, _ = layer(settings([slot("a")]), lambda *_: answer, store=store, clock=clock)
+
+    with pytest.raises(ProviderError, match="HTTP 200"):
+        providers_.embed_documents(["short text"])
+
+    # 20,000 tokens at $0.15 per million = 3,000 micro-USD.
+    assert store.paid_spent_micro_usd(clock()) == 3000
+
+
+def test_paid_slot_unusable_200_uses_reported_usage_and_returns_zero_generation_cost():
+    store, clock = MemoryUsageStore(), Clock()
+    answer = respond(
+        200,
+        {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 200}},
+    )
+    providers_, _ = layer(
+        settings([slot("p", paid=True)]), lambda *_: answer, store=store, clock=clock
+    )
+
+    generation = providers_.generate(MESSAGES, SCHEMA)
+
+    assert generation.outcome == "error"
+    assert generation.cost_usd == 0.0
+    # 1,000 * $0.30 + 200 * $2.50 = 800 micro-USD.
+    assert store.paid_spent_micro_usd(clock()) == 800
+
+
+def test_paid_slot_unusable_200_accepts_zero_completion_tokens_when_prompt_tokens_positive():
+    store, clock = MemoryUsageStore(), Clock()
+    answer = respond(
+        200,
+        {"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 0}},
+    )
+    providers_, _ = layer(
+        settings([slot("p", paid=True)]), lambda *_: answer, store=store, clock=clock
+    )
+
+    generation = providers_.generate(MESSAGES, SCHEMA)
+
+    assert generation.outcome == "error"
+    assert store.paid_spent_micro_usd(clock()) == 300
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": 0},
+        {"prompt_tokens": POSTGRES_INT_MAX + 1},
+        {"prompt_tokens": 10**400},
+        {"prompt_tokens": 2_000_000_000},
+    ],
+    ids=["zero", "above-int4", "overflow-float", "cost-above-int4"],
+)
+def test_unreadable_or_overflow_embedding_usage_keeps_reservation(usage):
+    store, clock = MemoryUsageStore(), Clock()
+    raw = json.dumps({"data": [{"embedding": [0.1] * EMBED_DIM}], "usage": usage}).encode()
+    providers_, _ = layer(
+        settings([slot("a")], embed_paid_price_in=2.0),
+        lambda *_: respond(200, raw),
+        store=store,
+        clock=clock,
+    )
+
+    providers_.embed_documents(["some text here"])
+
+    assert 0 < store.paid_spent_micro_usd(clock()) < 1000
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": 0, "completion_tokens": 0},
+        {"prompt_tokens": 0, "completion_tokens": 50},
+        {"prompt_tokens": POSTGRES_INT_MAX + 1, "completion_tokens": 10},
+        {"prompt_tokens": 10**400, "completion_tokens": 10},
+        {"prompt_tokens": 2_000_000_000, "completion_tokens": 10},
+    ],
+    ids=["both-zero", "prompt-zero", "above-int4", "overflow-float", "cost-above-int4"],
+)
+def test_unreadable_or_overflow_chat_usage_keeps_reservation(usage):
+    store, clock = MemoryUsageStore(), Clock()
+    raw = json.dumps({"choices": [{"message": {"content": "{}"}}], "usage": usage}).encode()
+    paid_slot = providers.Slot(**{**slot("p", paid=True).model_dump(), "price_in": 2.0})
+    providers_, _ = layer(
+        settings([paid_slot]),
+        lambda *_: respond(200, raw),
+        store=store,
+        clock=clock,
+    )
+
+    result = providers_.generate(MESSAGES, SCHEMA)
+
+    assert (result.outcome, result.tokens_in, result.tokens_out) == ("ok", None, None)
+    assert store.paid_spent_micro_usd(clock()) > 0
+    assert result.cost_usd == pytest.approx(store.paid_spent_micro_usd(clock()) / 1_000_000)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected_reason"),
+    [
+        (429, [{"error": {"message": "Google quota exceeded."}}], "Google quota exceeded."),
+        (503, [{"error": {"message": "Upstream overloaded."}}], "Upstream overloaded."),
+        (200, {"error": {"message": "Model unavailable in 200."}}, "Model unavailable in 200."),
+        (200, [{"error": {"message": "List error in 200."}}], "List error in 200."),
+    ],
+    ids=["429-list", "503-list", "200-dict-error", "200-list-error"],
+)
+def test_embedding_error_extracts_object_and_list_error_messages(
+    status, body, expected_reason, caplog
+):
+    store, clock = MemoryUsageStore(), Clock()
+    providers_, _ = layer(
+        settings([slot("a")]), lambda *_: respond(status, body), store=store, clock=clock
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError) as failure,
+    ):
+        providers_.embed_documents(["chunk text"])
+
+    for text in (str(failure.value), caplog.text):
+        assert f"HTTP {status}" in text
+        assert expected_reason in text
+    assert (store.paid_spent_micro_usd(clock()) > 0) == (status == 200)
+
+
+def test_non_json_embedding_error_body_reports_only_http_status(caplog):
+    providers_, _ = layer(
+        settings([slot("a")]),
+        lambda *_: respond(502, b"<html><body>502 Bad Gateway raw html</body></html>"),
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError) as failure,
+    ):
+        providers_.embed_documents(["chunk text"])
+
+    for text in (str(failure.value), caplog.text):
+        assert "HTTP 502" in text
+        assert "Bad Gateway" not in text
+        assert "<html>" not in text
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [(TransportError("TimeoutError"), "TimeoutError"), (TransportError(""), "TransportError")],
+)
+def test_embedding_transport_error_names_type_and_releases_reservation(error, expected, caplog):
+    store, clock = MemoryUsageStore(), Clock()
+
+    def boom(*_):
+        raise error
+
+    providers_, _ = layer(settings([slot("a")]), boom, store=store, clock=clock)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError) as failure,
+    ):
+        providers_.embed_documents(["chunk text"])
+
+    assert store.paid_spent_micro_usd(clock()) == 0
+    for text in (str(failure.value), caplog.text):
+        assert expected in text
+
+
+def test_missing_paid_embedding_key_logs_warning_and_keeps_message(caplog):
+    providers_, _ = layer(settings([slot("a")]), embed_handler())
+    providers_.environ = {k: v for k, v in ENV.items() if k != "EMBED_PAID_API_KEY"}
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError, match="EMBED_PAID_API_KEY is not set"),
+    ):
+        providers_.embed_documents(["chunk text"])
+
+    assert "EMBED_PAID_API_KEY is not set" in caplog.text
+
+
+def test_embedding_error_scrubs_secrets_urls_inputs_and_truncates(caplog):
+    secret_key = "sk+paid/key=42"
+    url_pass_raw = "url!pass#9"
+    url_pass_encoded = "url!pass%239"
+    sent_input = "Sensitive patient question\nwith two lines"
+    echoed = (
+        f"Failed\n\tfor key {secret_key} and encoded sk%2Bpaid%2Fkey%3D42 and sk%2bpaid%2fkey%3d42 "
+        f"at https://user:otherpw@proxy.example/v1/embeddings (pw={url_pass_raw}) "
+        f"on text '{sent_input}' " + ("x" * 300)
+    )
+    config = settings(
+        [slot("a")],
+        embed_base_url=f"https://svc:{url_pass_encoded}@embed.example/v1",
+        provider_error_max_chars=120,
+    )
+    providers_, _ = layer(config, lambda *_: respond(400, {"error": {"message": echoed}}))
+    providers_.environ = {**ENV, "EMBED_PAID_API_KEY": secret_key}
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError) as failure,
+    ):
+        providers_.embed_documents([sent_input])
+
+    prefix = "embedding request failed: HTTP 400 ("
+    message = str(failure.value)
+    assert message.startswith(prefix) and message.endswith(")")
+    reason_part = message[len(prefix) : -1]
+    assert len(reason_part) <= 120
+    assert "\n" not in message and "\r" not in message and "\t" not in message
+    for text in (message, caplog.text):
+        assert secret_key not in text
+        assert "sk%2Bpaid%2Fkey%3D42" not in text
+        assert "sk%2bpaid%2fkey%3d42" not in text
+        assert url_pass_raw not in text
+        assert url_pass_encoded not in text
+        assert "otherpw" not in text
+        assert "user:" not in text
+        assert "Sensitive patient question" not in text
+        assert "[input]" in text
+
+
+def test_free_key_fallback_warning_includes_status_and_scrubbed_reason(caplog):
+    question = "Confidential clinic question"
+    free_err = respond(
+        429,
+        [
+            {
+                "error": {
+                    "message": (f"Rate limit for {ENV['EMBED_API_KEY']} on {question}\nsecond line")
+                }
+            }
+        ],
+    )
+    providers_, transport = layer(settings([slot("a")]), embed_handler(free=free_err))
+
+    with caplog.at_level(logging.WARNING, logger="app.providers"):
+        result = providers_.embed_query(question)
+
+    assert result.key == "paid"
+    assert keys_used(transport) == [ENV["EMBED_API_KEY"], ENV["EMBED_PAID_API_KEY"]]
+    assert "HTTP 429" in caplog.text
+    assert "[input]" in caplog.text
+    assert ENV["EMBED_API_KEY"] not in caplog.text
+    assert question not in caplog.text
+
+
+def test_free_key_unreadable_200_does_not_fall_back_and_logs_without_key(caplog):
+    providers_, transport = layer(
+        settings([slot("a")]),
+        embed_handler(free=respond(200, {"error": {"message": f"bad {ENV['EMBED_API_KEY']}"}})),
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.providers"),
+        pytest.raises(ProviderError, match="HTTP 200") as failure,
+    ):
+        providers_.embed_query("question")
+
+    assert keys_used(transport) == [ENV["EMBED_API_KEY"]]
+    for text in (str(failure.value), caplog.text):
+        assert ENV["EMBED_API_KEY"] not in text
+
+
+@pytest.mark.parametrize("bad_max", [0, -10])
+def test_provider_error_max_chars_must_be_positive(bad_max):
+    with pytest.raises(ValidationError):
+        settings([slot("a")], provider_error_max_chars=bad_max)

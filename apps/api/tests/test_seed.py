@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import shutil
 from pathlib import Path
 
@@ -435,3 +436,42 @@ def test_the_seed_reads_the_api_setting_definitions(monkeypatch):
     monkeypatch.setenv("CHUNK_OVERLAP", "200")
     with pytest.raises(ValidationError):
         IndexingSettings()
+
+
+# --- T-027a: an embedding failure shows its reason ---------------------------------------------
+
+
+def test_an_embedding_failure_shows_its_reason(db, tree, caplog):
+    from app.providers import ProviderError
+
+    def overloaded(texts):
+        raise ProviderError("paid embedding request failed: HTTP 503 (The model is overloaded.)")
+
+    try:
+        with caplog.at_level(logging.WARNING), pytest.raises(SeedError):
+            run_seed(
+                seed_dir=tree["seed_dir"],
+                golden_dir=tree["golden_dir"],
+                cache_dir=tree["cache_dir"],
+                data_dir=tree["data_dir"],
+                maintenance_url=db.maintenance,
+                app_url=db.app,
+                embed=overloaded,
+                embedding_model=MODEL,
+                chunk_chars=1000,
+                chunk_overlap=150,
+                fetch=Fetch(tree["served"]),
+            )
+        statuses = rows(
+            db,
+            "SELECT d.status, count(*) FROM document d JOIN tenant t ON t.id = d.tenant_id "
+            "WHERE t.slug IN ('clinic', 'aviation') GROUP BY d.status ORDER BY d.status",
+        )
+    finally:
+        with psycopg.connect(db.admin) as connection:
+            connection.execute("DELETE FROM tenant WHERE slug IN ('clinic', 'aviation')")
+
+    logged = [record.getMessage() for record in caplog.records]
+    assert any("HTTP 503" in line and "overloaded" in line for line in logged)
+    # The seed stops at the first document that fails; the others stay pending (owner).
+    assert statuses == [("failed", 1), ("pending", 6)]

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 from urllib.error import HTTPError
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
@@ -27,6 +28,8 @@ RESERVED_REQUEST_KEYS = frozenset(
 # The T-002 rule for pre-call cost estimates (provider-limits.md); it errs high.
 CHARS_PER_TOKEN = 4
 MICRO_USD = 1_000_000
+# Maximum value of Postgres `int` (int4), the column type of `usage_counter.count`.
+POSTGRES_INT_MAX = 2_147_483_647
 SCHEMA_NAME = "crosscheck_answer"
 # Groq's Cloudflare refuses urllib's default "Python-urllib/x" with 403 (T-021a).
 USER_AGENT = "crosscheck/0.1.0"
@@ -86,6 +89,7 @@ class ProviderSettings(BaseSettings):
     embed_paid_price_in: float = Field(ge=0, allow_inf_nan=False)
     embed_free_texts_per_minute: int = Field(90, ge=0)
     global_embed_calls_per_day: int = Field(700, ge=0)
+    provider_error_max_chars: int = Field(200, gt=0)
 
     @field_validator("llm_pin_slot", mode="before")
     @classmethod
@@ -134,7 +138,13 @@ def urllib_transport(url: str, headers: dict[str, str], body: dict, timeout: flo
     try:
         with urlopen(request, timeout=timeout) as response:
             lowered = {name.lower(): value for name, value in response.headers.items()}
-            return HttpResponse(response.status, lowered, response.read())
+            try:
+                raw = response.read()
+            except (OSError, http.client.HTTPException):
+                if response.status == 200:
+                    return HttpResponse(200, lowered, b"")
+                raise
+            return HttpResponse(response.status, lowered, raw)
     except HTTPError as error:
         lowered = {name.lower(): value for name, value in (error.headers or {}).items()}
         try:
@@ -200,10 +210,17 @@ class PgUsageStore:
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO usage_counter (scope, key, window_start, count) "
-                "VALUES (%s, 'day', %s, GREATEST(%s, 0)) "
+                "VALUES (%s, 'day', %s, LEAST(GREATEST(%s::bigint, 0), %s)::int) "
                 "ON CONFLICT (scope, key, window_start) DO UPDATE "
-                "SET count = GREATEST(usage_counter.count + %s, 0)",
-                (PAID_SCOPE, _day_start(now), delta_micro_usd, delta_micro_usd),
+                "SET count = LEAST(GREATEST(usage_counter.count::bigint + %s::bigint, 0), %s)::int",
+                (
+                    PAID_SCOPE,
+                    _day_start(now),
+                    delta_micro_usd,
+                    POSTGRES_INT_MAX,
+                    delta_micro_usd,
+                    POSTGRES_INT_MAX,
+                ),
             )
 
     def reserve_free_embed(self, texts: int, per_day: int, per_minute: int, now: datetime) -> bool:
@@ -271,23 +288,165 @@ class _Unavailable(Exception):
     """HTTP 429, 5xx or no answer: worth trying elsewhere."""
 
 
+class _EmbedFailure(Exception):
+    """Embedding response failed with a formatted, scrubbed detail string."""
+
+    def __init__(self, detail: str, *, status_200: bool = False, tokens: int | None = None):
+        super().__init__(detail)
+        self.detail = detail
+        self.status_200 = status_200
+        self.tokens = tokens
+
+
 def _micro(tokens_times_price: float) -> int:
     # Price is USD per million tokens, so tokens x price is already micro-dollars; round up.
     return max(0, math.ceil(tokens_times_price - 1e-9))
+
+
+def _checked_micro(terms: tuple[tuple[int, float], ...]) -> int | None:
+    """Micro-USD cost for (tokens, price) pairs, or None if non-finite or past int4 range."""
+    try:
+        total = sum(tokens * price for tokens, price in terms)
+    except OverflowError:
+        return None
+    if not math.isfinite(total) or total < 0 or total > POSTGRES_INT_MAX:
+        return None
+    cost = _micro(total)
+    return cost if 0 <= cost <= POSTGRES_INT_MAX else None
 
 
 def _estimate_tokens(texts: list[str]) -> int:
     return math.ceil(sum(len(text) for text in texts) / CHARS_PER_TOKEN)
 
 
-def _token_counts(usage: object, *names: str) -> tuple[int, ...] | None:
-    """Reported token counts, or None when usage is missing or not plain non-negative ints."""
+def _token_counts(
+    usage: object, *names: str, non_empty_input: bool = False
+) -> tuple[int, ...] | None:
+    """Reported token counts, or None when missing, out of int4 range, or zero for input."""
     if not isinstance(usage, dict):
         return None
     values = tuple(usage.get(name) for name in names)
-    if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in values):
-        return values
+    if not all(
+        isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= POSTGRES_INT_MAX
+        for v in values
+    ):
+        return None
+    if non_empty_input and values and values[0] == 0:
+        return None
+    return values
+
+
+_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s]+@")
+_PCT_HEX_RE = re.compile(r"%[0-9A-F]{2}")
+
+
+def _extract_error_message(payload: object) -> str | None:
+    """Read `error.message` from `{error: {message}}` or `[{error: {message}}]`."""
+    candidates = payload if isinstance(payload, list) else [payload]
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        err = item.get("error")
+        if isinstance(err, dict):
+            message = err.get("message")
+            if isinstance(message, str) and message.strip():
+                return message
     return None
+
+
+def _collapse_line(text: str) -> str:
+    cleaned = "".join(ch if ch.isprintable() or ch.isspace() else " " for ch in text)
+    return " ".join(cleaned.split())
+
+
+def _percent_variants(value: str) -> list[str]:
+    encoded = quote(value, safe="")
+    lower_pct = _PCT_HEX_RE.sub(lambda match: match.group(0).lower(), encoded)
+    return [value, encoded, lower_pct, quote_plus(value), unquote(value)]
+
+
+def _secret_tokens(key: str, base_url: str) -> list[str]:
+    tokens: list[str] = []
+    if key:
+        tokens.extend(_percent_variants(key))
+    try:
+        parsed = urlsplit(base_url)
+    except ValueError:
+        parsed = None
+    if parsed and parsed.password:
+        raw_pw = parsed.password
+        tokens.extend(_percent_variants(raw_pw))
+        unquoted_pw = unquote(raw_pw)
+        if unquoted_pw != raw_pw:
+            tokens.extend(_percent_variants(unquoted_pw))
+    return sorted({token for token in tokens if token}, key=len, reverse=True)
+
+
+def _scrub_provider_text(
+    text: str, *, key: str, base_url: str, inputs: list[str], max_chars: int
+) -> str:
+    cleaned = _collapse_line(text)
+    cleaned = _URL_USERINFO_RE.sub(r"\1", cleaned)
+    for secret in _secret_tokens(key, base_url):
+        cleaned = cleaned.replace(secret, "***")
+    collapsed_inputs = sorted(
+        {collapsed for item in inputs if (collapsed := _collapse_line(item))},
+        key=len,
+        reverse=True,
+    )
+    for item in collapsed_inputs:
+        cleaned = cleaned.replace(item, "[input]")
+    return cleaned[:max_chars].rstrip()
+
+
+def _parse_embedding_data(
+    raw_items: object, expected_count: int, embed_dim: int
+) -> tuple[list[list[float]] | None, str | None]:
+    if not isinstance(raw_items, list):
+        return None, "invalid data"
+    if any(not isinstance(item, dict) for item in raw_items):
+        return None, "invalid data item"
+
+    seen: set[int] = set()
+    indexed: list[tuple[int, dict[str, Any]]] = []
+    for item in raw_items:
+        idx = item["index"] if "index" in item else 0
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            return None, "invalid index"
+        if idx < 0 or idx >= expected_count:
+            return None, "index out of range"
+        if idx in seen:
+            return None, "duplicate index"
+        seen.add(idx)
+        indexed.append((idx, item))
+
+    if len(indexed) != expected_count:
+        return None, "wrong vector count"
+
+    indexed.sort(key=lambda pair: pair[0])
+    items = [item for _, item in indexed]
+
+    vectors: list[list[float]] = []
+    for item in items:
+        raw_vec = item.get("embedding")
+        if not isinstance(raw_vec, list):
+            return None, "missing or invalid embedding"
+        if len(raw_vec) != embed_dim:
+            return None, "wrong embedding size"
+        vector: list[float] = []
+        for value in raw_vec:
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                return None, "invalid embedding value"
+            try:
+                number = float(value)
+            except OverflowError:
+                return None, "non-finite embedding value"
+            if not math.isfinite(number):
+                return None, "non-finite embedding value"
+            vector.append(number)
+        vectors.append(vector)
+
+    return vectors, None
 
 
 def _utcnow() -> datetime:
@@ -430,6 +589,7 @@ class ProviderLayer:
             **slot.reasoning_params,
         }
 
+        has_input = bool(schema) or any(str(message.get("content", "")) for message in messages)
         reserved = 0
         if slot.paid:
             texts = [str(message.get("content", "")) for message in messages] + [json.dumps(schema)]
@@ -468,27 +628,47 @@ class ProviderLayer:
             release()
             self._rest(slot, self._cooldown_end(ended))
             return None, FAILURE
-        content, usage = None, None
-        if response.status == 200:
-            try:
-                data = json.loads(response.body)
-                content = data["choices"][0]["message"]["content"]
-                usage = data.get("usage")
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-                content = None
-        if not isinstance(content, str):
+        if response.status != 200:
             logger.warning("slot %s: unusable answer, HTTP %s", slot.name, response.status)
             release()
             return None, FAILURE
 
-        counts = _token_counts(usage, "prompt_tokens", "completion_tokens")
+        content, usage = None, None
+        try:
+            data = json.loads(response.body)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            usage = data.get("usage")
+            try:
+                content = data["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError):
+                content = None
+
+        counts = _token_counts(
+            usage, "prompt_tokens", "completion_tokens", non_empty_input=has_input
+        )
         tokens_in, tokens_out = counts if counts else (None, None)
+
+        # HTTP 200: the provider answered, so a paid call stays charged even if content is unusable.
         cost = 0
         if slot.paid:
             cost = reserved
-            if tokens_in is not None:
-                cost = _micro(tokens_in * slot.price_in + tokens_out * slot.price_out)
-                self.store.adjust_paid(cost - reserved, now)
+            if tokens_in is not None and tokens_out is not None:
+                measured = _checked_micro(
+                    ((tokens_in, slot.price_in), (tokens_out, slot.price_out))
+                )
+                if measured is None:
+                    tokens_in, tokens_out = None, None
+                else:
+                    cost = measured
+                    if cost != reserved:
+                        self.store.adjust_paid(cost - reserved, now)
+
+        if not isinstance(content, str):
+            logger.warning("slot %s: unusable answer, HTTP %s", slot.name, response.status)
+            return None, FAILURE
+
         generation = Generation(
             outcome="ok",
             slot=slot.name,
@@ -503,6 +683,26 @@ class ProviderLayer:
 
     # Embeddings
 
+    def _scrub_embed_reason(self, text: str, *, key: str, inputs: list[str]) -> str:
+        return _scrub_provider_text(
+            text,
+            key=key,
+            base_url=self.settings.embed_base_url,
+            inputs=inputs,
+            max_chars=self.settings.provider_error_max_chars,
+        )
+
+    def _format_embed_http_error(
+        self, response: HttpResponse, *, key: str, inputs: list[str]
+    ) -> str:
+        try:
+            payload = json.loads(response.body)
+        except ValueError:
+            payload = None
+        raw_reason = _extract_error_message(payload)
+        reason = self._scrub_embed_reason(raw_reason, key=key, inputs=inputs) if raw_reason else ""
+        return f"HTTP {response.status} ({reason})" if reason else f"HTTP {response.status}"
+
     def embed_query(self, text: str) -> EmbedResult:
         """Free key first, paid key at once when the free one is limited or fails (D-017)."""
         now = self.now()
@@ -514,8 +714,12 @@ class ProviderLayer:
             try:
                 vectors, _ = self._embed_call(free_key, [text])
                 return EmbedResult(vectors[0], "free", 0.0)
-            except (_Unavailable, TransportError):
-                logger.warning("free embedding key unavailable, using the paid key")
+            except _Unavailable as error:
+                logger.warning("free embedding key unavailable: %s; using the paid key", error)
+            except _EmbedFailure as error:
+                message = f"embedding request failed: {error.detail}"
+                logger.warning("%s", message)
+                raise ProviderError(message) from None
         vectors, cost = self._paid_embed([text], now)
         return EmbedResult(vectors[0], "paid", cost / MICRO_USD)
 
@@ -531,44 +735,89 @@ class ProviderLayer:
     def _paid_embed(self, texts: list[str], now: datetime) -> tuple[list[list[float]], int]:
         key = self.environ.get("EMBED_PAID_API_KEY")
         if not key:
-            raise ProviderError("EMBED_PAID_API_KEY is not set")
+            message = "EMBED_PAID_API_KEY is not set"
+            logger.warning("%s", message)
+            raise ProviderError(message)
         reserved = _micro(_estimate_tokens(texts) * self.settings.embed_paid_price_in)
         if not self._reserve(reserved, now):
             raise LimitReached("paid spending cap")
+
+        def settle(tokens: int | None) -> int:
+            if tokens is not None:
+                measured = _checked_micro(((tokens, self.settings.embed_paid_price_in),))
+                if measured is not None:
+                    if measured != reserved:
+                        self.store.adjust_paid(measured - reserved, now)
+                    return measured
+            return reserved
+
         try:
             vectors, tokens = self._embed_call(key, texts)
-        except (_Unavailable, TransportError) as error:
-            self.store.adjust_paid(-reserved, now)
-            raise ProviderError("paid embedding request failed") from error
-        except ProviderError:
-            self.store.adjust_paid(-reserved, now)
-            raise
-        cost = reserved
-        if tokens is not None:
-            cost = _micro(tokens * self.settings.embed_paid_price_in)
-            self.store.adjust_paid(cost - reserved, now)
-        return vectors, cost
+        except _Unavailable as error:
+            if reserved:
+                self.store.adjust_paid(-reserved, now)
+            message = f"embedding request failed: {error}"
+            logger.warning("%s", message)
+            raise ProviderError(message) from None
+        except _EmbedFailure as error:
+            if error.status_200:
+                settle(error.tokens)
+            elif reserved:
+                self.store.adjust_paid(-reserved, now)
+            message = f"embedding request failed: {error.detail}"
+            logger.warning("%s", message)
+            raise ProviderError(message) from None
+        return vectors, settle(tokens)
 
     def _embed_call(self, key: str, texts: list[str]) -> tuple[list[list[float]], int | None]:
         settings = self.settings
-        response = self.transport(
-            f"{settings.embed_base_url.rstrip('/')}/embeddings",
-            {"Authorization": f"Bearer {key}"},
-            {"model": settings.embed_model, "input": texts, "dimensions": settings.embed_dim},
-            settings.llm_request_timeout_seconds,
-        )
-        if response.status == 429 or response.status >= 500:
-            raise _Unavailable(response.status)
-        if response.status != 200:
-            raise ProviderError(f"embedding request failed with HTTP {response.status}")
         try:
-            data = json.loads(response.body)
-            items = sorted(data["data"], key=lambda item: item["index"])
-            vectors = [[float(value) for value in item["embedding"]] for item in items]
-            usage = data.get("usage")
-        except (ValueError, KeyError, TypeError, AttributeError) as error:
-            raise ProviderError("unreadable embedding response") from error
-        if len(vectors) != len(texts) or any(len(v) != settings.embed_dim for v in vectors):
-            raise ProviderError("embedding response has the wrong count or size")
-        counts = _token_counts(usage, "prompt_tokens")
-        return vectors, counts[0] if counts else None
+            response = self.transport(
+                f"{settings.embed_base_url.rstrip('/')}/embeddings",
+                {"Authorization": f"Bearer {key}"},
+                {"model": settings.embed_model, "input": texts, "dimensions": settings.embed_dim},
+                settings.llm_request_timeout_seconds,
+            )
+        except TransportError as error:
+            detail = (
+                self._scrub_embed_reason(str(error) or type(error).__name__, key=key, inputs=texts)
+                or type(error).__name__
+            )
+            raise _Unavailable(detail) from error
+        if response.status != 200:
+            detail = self._format_embed_http_error(response, key=key, inputs=texts)
+            if response.status == 429 or response.status >= 500:
+                raise _Unavailable(detail)
+            raise _EmbedFailure(detail, status_200=False)
+
+        try:
+            payload = json.loads(response.body)
+        except ValueError:
+            raise _EmbedFailure("HTTP 200 (invalid JSON)", status_200=True) from None
+
+        tokens: int | None = None
+        if isinstance(payload, dict):
+            counts = _token_counts(
+                payload.get("usage"), "prompt_tokens", non_empty_input=any(texts)
+            )
+            tokens = counts[0] if counts else None
+
+        if not isinstance(payload, dict):
+            raw_reason = _extract_error_message(payload)
+            reason = (
+                self._scrub_embed_reason(raw_reason, key=key, inputs=texts) if raw_reason else ""
+            ) or "invalid response"
+            raise _EmbedFailure(f"HTTP 200 ({reason})", status_200=True)
+
+        if "data" not in payload or payload["data"] is None:
+            raw_reason = _extract_error_message(payload)
+            reason = (
+                self._scrub_embed_reason(raw_reason, key=key, inputs=texts) if raw_reason else ""
+            ) or "no data"
+            raise _EmbedFailure(f"HTTP 200 ({reason})", status_200=True, tokens=tokens)
+
+        vectors, reason = _parse_embedding_data(payload["data"], len(texts), settings.embed_dim)
+        if reason is not None:
+            raise _EmbedFailure(f"HTTP 200 ({reason})", status_200=True, tokens=tokens)
+        assert vectors is not None
+        return vectors, tokens
