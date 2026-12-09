@@ -276,6 +276,27 @@ def test_common_words_of_both_languages_are_not_indexed(db, corpus, q):
     assert tsv == ""
 
 
+def test_a_question_full_of_query_signs_is_answered_without_error(db, corpus, q):
+    tenant, document = corpus
+    for i in range(1, 6):
+        add_chunk(db, tenant, document, f"general maintenance practice note {i}", near(db, i))
+    keyword = add_chunk(db, tenant, document, "Torque the castellated nut", orthogonal(db, 9))
+
+    result = run(db, tenant, "castellated & | ! : * ( ) ' \ <-> torque?", q)
+
+    assert keyword in ids(result)
+
+
+def test_a_question_of_only_common_words_falls_back_to_vector_search(db, corpus, q):
+    tenant, document = corpus
+    chunk = add_chunk(db, tenant, document, "What is the value of this para o que", q)
+
+    result = run(db, tenant, "What is the de o para que?", q)
+
+    assert ids(result) == [chunk]
+    assert result.hits[0].score == pytest.approx(1 / (RRF_K + 1))
+
+
 # --- R-RET-03: evidence check -----------------------------------------------------------------
 
 
