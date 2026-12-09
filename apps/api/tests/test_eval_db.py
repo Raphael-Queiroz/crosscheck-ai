@@ -122,6 +122,7 @@ class EvalLayer:
         self.vector = vector
         self.answer_calls: list[str] = []
         self.judge_calls: list[tuple[str, str]] = []
+        self.judge_citations: dict[tuple[str, str], list] = {}
         self.by_question = {item["question"]: item["id"] for item in GOLDEN}
 
     def embed_query(self, text: str) -> EmbedResult:
@@ -132,6 +133,8 @@ class EvalLayer:
             text = " ".join(str(message["content"]) for message in messages)
             item_id = next(i for q, i in self.by_question.items() if q in text)
             self.judge_calls.append((item_id, slots[0].name))
+            payload = json.loads(messages[1]["content"])
+            self.judge_citations[(item_id, slots[0].name)] = payload.get("citations")
             groq, gemini = VERDICTS[item_id]
             return verdict(groq if slots[0].name == "judge-groq" else gemini)
         question = json.loads(messages[1]["content"])["question"]
@@ -236,6 +239,8 @@ def test_five_item_run_writes_json_and_markdown_through_the_real_pipeline(db, te
     assert meta["answer_models"] == ["free-gemini (gemini-3.5-flash-lite)"]
     assert meta["golden_version"] == hashlib.sha256(golden_path.read_bytes()).hexdigest()[:12]
     assert meta["items"] == 5
+    # T-028a / D-029: the result records the item interval it ran with.
+    assert meta["item_interval_seconds"] == 4
 
     items = {entry["id"]: entry for entry in report["items"]}
     assert items["e2"]["result"]["outcome"] == "partially_verified"
@@ -245,6 +250,22 @@ def test_five_item_run_writes_json_and_markdown_through_the_real_pipeline(db, te
     assert items["e4"]["correct_refusal"] is True
     assert items["e1"]["citation_correct"] is True
     assert items["e1"]["accepted_quote_chars"] == [len("make an entry in the maintenance")]
+
+    # T-028a / D-029 (R-EVL-05): both judges get the answer's verified citations, as
+    # title, page and quote only; a citation that verification dropped is not sent.
+    for item_id in ("e1", "e2", "e5"):
+        expected = [
+            {"title": src["title"], "page": src["page"], "quote": src["quote"]}
+            for src in items[item_id]["result"]["sources"]
+        ]
+        assert expected, item_id
+        assert layer.judge_citations[(item_id, "judge-groq")] == expected
+        assert layer.judge_citations[(item_id, "judge-gemini")] == expected
+    assert len(layer.judge_citations[("e2", "judge-groq")]) == 1
+    assert "a quote that is in no chunk" not in json.dumps(layer.judge_citations)
+    assert {"title": TITLE, "page": 4, "quote": "make an entry in the maintenance"} in (
+        layer.judge_citations[("e1", "judge-groq")]
+    )
 
     metrics = report["summary"]["metrics"]
     assert (metrics["answer_correct"]["count"], metrics["answer_correct"]["n"]) == (1, 3)
