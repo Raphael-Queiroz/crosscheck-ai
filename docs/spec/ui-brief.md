@@ -8,8 +8,8 @@ Components come from shadcn/ui. Copy is in section 7; the wireframes use the Eng
 | Path | What it is for | Requirements |
 |---|---|---|
 | `/` | Home. Two cards (Clinic, Aviation) and a "Try with your PDF" button. Each opens in one click with no sign-up. EN/PT switch in the header. | R-UI-01 |
-| `/demo/clinic` | A fictional clinic's website that installs the widget with the real script tag. Notice that the clinic is fictional. Documents in Portuguese. | R-UI-02, R-UI-06 |
-| `/demo/aviation` | A fictional flight school's website that installs the widget with the real script tag. Notice that it uses only public FAA material and must not be used for operational decisions. Documents in English. | R-UI-02, R-UI-06 |
+| `/demo/clinic` | The website of Clínica Serra Clara, a fictional clinic, that installs the widget with the real script tag. Notice that the clinic is fictional. Documents in Portuguese. | R-UI-02, R-UI-06 |
+| `/demo/aviation` | The website of Ridgeline Aero Maintenance, a fictional aircraft maintenance shop, that installs the widget with the real script tag. Notice that the shop is fictional, that it uses only public FAA material and that it must not be used for operational decisions. Documents in English. | R-UI-02, R-UI-06 |
 | `/try` | Free trial: notice, upload, per-file status, page budget, chat. | R-UI-03, R-SBX-01, R-SBX-04 |
 | `/install` | The copy-and-paste snippet. | R-UI-04 |
 | `/quality` | The latest evaluation table. | R-UI-05, R-EVL-07 |
@@ -72,17 +72,14 @@ The counter shows `QUESTION_MAX_CHARS` (R-ABU-08); sending is disabled above it.
 
 ### 2.3 Working
 
-Two steps, shown one after the other (R-WID-06). The question stays visible above.
+Both steps are shown together, as a fixed list with one loading indicator (R-WID-06). The API answers in a single response (D-003), so the widget does not know which step the server is on and does not pretend to: nothing is ticked off and there is no timer. The question stays visible above.
 
 ```
 │ You: What are the opening hours?     │
 │                                      │
-│ ● Searching the documents…           │   step 1
-│ ○ Checking the sources               │
-```
-```
-│ ✓ Searching the documents            │
-│ ● Checking the sources…              │   step 2
+│ ◌ Working on it…                     │   loading indicator
+│   · Searching the documents          │
+│   · Checking the sources             │
 ```
 
 ### 2.4 Answered
@@ -141,7 +138,7 @@ Both outcomes look the same to the visitor: the information is not in this compa
 
 ### 2.7 Limit reached
 
-A friendly message and a link to the demo video, never an error page (R-ABU-06). The input row is disabled.
+A friendly message and a link to the demo video, never an error page (R-ABU-06). The input row is disabled. Until the video exists, the video sentence is left out and the button links to the home page (`widget.limit.home`).
 
 ```
 │ ⓘ The demo has reached its limit for │
@@ -210,7 +207,7 @@ Four parts, top to bottom. On screens 1024 px and wider, the chat sits to the ri
 └────────────────────────────────────────────────────────┘
 ```
 
-File status values: Waiting, Reading, Ready (with pages), Rejected (with reason). The reasons follow the validation order of R-SBX-03, plus the parse time limit of R-SBX-06. Their texts are in section 7.
+File status values: Waiting, Reading, Ready (with pages), Rejected (with reason). The reasons follow the validation order of R-SBX-03, plus the parse time limit of R-SBX-06. Their texts are in section 7. A page over `SBX_MAX_CHARS_PER_PAGE` rejects the whole file, with that reason on screen (owner decision, T-005).
 
 **4. Chat.** The same panel as the widget (section 2), inline, active once at least one file is Ready. Suggested questions are not shown; the empty state says "Ask something your PDF answers."
 
@@ -266,11 +263,11 @@ Pages follow the EN/PT switch. The widget follows the assistant's locale from `G
 | `home.card.clinic.title` | Clinic | Clínica |
 | `home.card.clinic.body` | A fictional clinic answering patients from its own guides, in Portuguese. | Uma clínica fictícia que responde pacientes com base nos próprios guias, em português. |
 | `home.card.aviation.title` | Aviation | Aviação |
-| `home.card.aviation.body` | A flight school answering from public FAA handbooks, in English. | Uma escola de aviação que responde com base em manuais públicos da FAA, em inglês. |
+| `home.card.aviation.body` | A fictional aircraft maintenance shop answering from public FAA handbooks, in English. | Uma oficina de manutenção aeronáutica fictícia que responde com base em manuais públicos da FAA, em inglês. |
 | `home.card.open` | Open the demo | Abrir a demonstração |
 | `home.try` | Try with your PDF | Testar com o seu PDF |
 | `notice.clinic` | This clinic is fictional. Its documents were written for this demo. | Esta clínica é fictícia. Os documentos foram escritos para esta demonstração. |
-| `notice.aviation` | This demo uses only public FAA material. Do not use it for operational decisions. | Esta demonstração usa apenas material público da FAA. Não a use para decisões operacionais. |
+| `notice.aviation` | Ridgeline Aero Maintenance is fictional. This demo uses only public FAA material. Do not use it for operational decisions. | A Ridgeline Aero Maintenance é fictícia. Esta demonstração usa apenas material público da FAA. Não a use para decisões operacionais. |
 | `widget.launcher` | Ask us | Pergunte |
 | `widget.title` | {name} assistant | Assistente {name} |
 | `widget.intro` | Answers only from this company's documents, with the page as proof. | Responde só com base nos documentos desta empresa, com a página como prova. |
@@ -280,14 +277,17 @@ Pages follow the EN/PT switch. The widget follows the assistant's locale from `G
 | `widget.send` | Send | Enviar |
 | `widget.close` | Close | Fechar |
 | `widget.you` | You | Você |
-| `widget.step.search` | Searching the documents | Buscando nos documentos |
+| `widget.working` | Working on it… | Trabalhando nisso… |
+| `widget.step.search` | Searching the documents | Procurando nos documentos |
 | `widget.step.check` | Checking the sources | Conferindo as fontes |
 | `widget.sources` | Sources | Fontes |
 | `widget.partial` | Part of the answer could not be checked against the documents and was removed. | Parte da resposta não pôde ser conferida nos documentos e foi removida. |
 | `widget.refused` | I couldn't find this in {name}'s documents, so I won't answer it. | Não encontrei isso nos documentos de {name}, então não vou responder. |
 | `widget.related` | Possibly related (not an answer): | Talvez relacionado (não é uma resposta): |
-| `widget.limit` | The demo has reached its limit for now. Come back later, or watch the 2-minute video of it working. | A demonstração atingiu o limite por enquanto. Volte mais tarde ou assista ao vídeo de 2 minutos dela funcionando. |
+| `widget.limit` | The demo has reached its limit for now. Come back later. | A demonstração atingiu o limite por enquanto. Volte mais tarde. |
+| `widget.limit.video_hint` | Or watch the 2-minute video of it working. | Ou assista ao vídeo de 2 minutos dela funcionando. |
 | `widget.limit.video` | Watch the video | Assistir ao vídeo |
+| `widget.limit.home` | Go to the home page | Ir para a página inicial |
 | `widget.limit.paused` | Questions are paused | Perguntas pausadas |
 | `widget.error` | Something went wrong. Your question was not answered. | Algo deu errado. Sua pergunta não foi respondida. |
 | `widget.retry` | Try again | Tentar de novo |

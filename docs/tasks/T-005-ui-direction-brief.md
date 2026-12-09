@@ -55,4 +55,10 @@ No questions. The open points below are decisions for the owner, not contradicti
 
 **Deviations from the spec.** None.
 
+**Owner decisions on the open points (2026-12-08), applied to the brief.**
+1. Working steps: both steps shown together as a fixed list with a loading indicator; no timer and no new configuration key.
+2. Names: "Clínica Serra Clara"; the aviation showcase is a fictional aircraft maintenance shop, "Ridgeline Aero Maintenance".
+3. Demo video: the "limit reached" link goes to the home page until the video exists.
+4. Per-page text cap: a page over the cap rejects the whole file, with the reason on screen.
+
 ## Review (reviewer)
