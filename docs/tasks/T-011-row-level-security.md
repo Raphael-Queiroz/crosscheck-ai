@@ -1,6 +1,6 @@
 # T-011 — Row-level security and isolation tests
 
-- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -178,3 +178,56 @@ repo root> uv run --directory apps/api pytest -q
 - `minor` — `set_tenant` tests (`apps/api/tests/test_isolation.py:217-226`) never pass a valid UUID `str` (all valid calls pass `uuid.UUID`, though `tenancy.py:8` parses via `str()` either way), and no test explicitly asserts that `INSERT` with no tenant context raises `InsufficientPrivilege`.
 
 **Verdict.** changes-requested
+
+---
+
+Round 2, on commit `3fcc902`.
+
+**Round 1 findings check.** Verified `git diff a9b041f..3fcc902 -- apps/api/tests/test_isolation.py`: no original acceptance test was edited, skipped, or weakened.
+- `major` (active sandbox branch in `resolve_tenant`) — **resolved**: `test_resolve_tenant_returns_the_id_for_an_active_sandbox` (`apps/api/tests/test_isolation.py:328-333`) calls `resolve_tenant` on `seeded["x"]` (`expires_at = now + 1h`, `:48,52`) through `app_conn`; the orchestrator's drill confirmed removing `OR expires_at > now()` fails this test.
+- `major` (`resolve_tenant` `SECURITY DEFINER` hardening) — **resolved**: `test_resolve_tenant_is_owned_by_owner_with_a_fixed_search_path_and_app_only` (`apps/api/tests/test_isolation.py:336-359`) asserts owner is `owner`, `proconfig == ["search_path=public, pg_temp"]`, `EXECUTE` is `True` for `app` and `False` for `maintenance`, and `PUBLIC` has zero ACL entries (`grantee = 0`). Even if `proacl` were `NULL` (default `PUBLIC` execute), `maintenance` would inherit `EXECUTE` and fail `can_execute`, so no default-ACL bypass is possible; the orchestrator's drill confirmed removing `SET search_path` and `REVOKE EXECUTE ... FROM PUBLIC` fails this test.
+- `minor` (`PGUSER` bypass in `migrate()`) — **resolved**: `apps/api/app/migrate.py:108-111` checks `conn.info.user in APPLICATION_ROLES` immediately after connecting and before any SQL executes, covering `PGUSER` and any other libpq user fallback; `test_migrate_refuses_an_application_role_reached_through_pguser` (`apps/api/tests/test_isolation.py:373-387`) exercises it.
+- `minor` (`set_tenant` UUID `str` and `INSERT` with no tenant context) — **resolved**: `test_set_tenant_accepts_a_uuid_string` (`apps/api/tests/test_isolation.py:362-365`) and `test_insert_with_no_tenant_context_is_rejected` (`apps/api/tests/test_isolation.py:368-370`) cover both cases.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-TEN-01` | pass | `apps/api/app/migrations/0002_row_level_security.sql:7-27` enables and forces RLS on all five tenant tables (`tenant`, `document`, `chunk`, `conversation`, `message`) with `USING` and `WITH CHECK`; `apps/api/app/tenancy.py:6-11` validates UUID, refuses autocommit, and binds `set_config('app.tenant_id', %s, true)`; `owner_resolves_keys` (`:30`) applies only `TO owner` (`NOLOGIN`, `app` not a member). All 88 tests (including all 50 in `test_isolation.py` and 13 in `test_schema.py`) passed in the orchestrator's `pgvector/pgvector:0.8.7-pg18` run. |
+| `R-TEN-02` | pass | `current_tenant_id()` (`0002_row_level_security.sql:3-5`) maps unset and post-`SET LOCAL` empty values to `NULL`; reads return zero rows and inserts raise `InsufficientPrivilege` (`test_no_tenant_context_sees_no_rows`, `test_tenant_context_ends_with_the_transaction`, `test_insert_with_no_tenant_context_is_rejected` at `test_isolation.py:145-147,209-215,368-370`; passed in the PG 18 run). |
+| `R-TEN-03` (SQL part) | pass | Sandboxes share the same RLS policies (`0002_row_level_security.sql:18-27`); active-sandbox resolution (`test_isolation.py:328-333`), expired-sandbox rejection (`:261-272`), and cross-tenant isolation (`:202-206`) all passed in the PG 18 run, with the active-sandbox drill verified. Out-of-scope API/file-URL gap is logged in `docs/PLAN.md:35`. |
+| `R-TEN-05` | pass | `apps/api/app/config.py:6-10` holds only `database_url`; only `migrate.py` references admin/maintenance env keys; `docker-compose.yml:30-35` gives `api` only the `app`-role URL; both static tests in `test_isolation.py:295-311` passed locally. |
+| `R-TEN-06` | pass | `.github/workflows/ci.yml:17-62` runs `uv run pytest` against `pgvector/pgvector:0.8.7-pg18` in job `API`, collecting all 50 tests in `tests/test_isolation.py`. Round-0 drills proved removing a policy or disabling RLS fails 6 tests each (`0002_row_level_security.sql` unchanged since round 0); Round-1 drills proved weakening `resolve_tenant` fails the new tests. |
+| Architecture §3 (`resolve_tenant`) | pass | `0002_row_level_security.sql:32-41` defines `resolve_tenant(key text)` as `STABLE SECURITY DEFINER` under `SET LOCAL ROLE owner` (`migrate.py:144`), with `SET search_path = public, pg_temp`, `REVOKE EXECUTE ... FROM PUBLIC`, and `GRANT EXECUTE ... TO app`. Verified by `test_isolation.py:248-283,328-359` and Round-1 drills in the PG 18 run. |
+| Spec item 3 (`migrate()` role guard) | pass | `apps/api/app/migrate.py:13,100-111` refuses `app`, `owner`, `maintenance` both pre-connect (`conninfo_to_dict`) and post-connect before any SQL (`conn.info.user`); the 3 pre-connect tests (`test_isolation.py:316-324`) passed locally and `test_migrate_refuses_an_application_role_reached_through_pguser` (`:373-387`) passed in the PG 18 run. |
+
+**Diff hygiene.** Checked `git diff main...HEAD` and `git show 3fcc902`: no unrelated changes, no secrets, no new dependencies (`pyproject.toml` and `uv.lock` untouched), no hard-coded limits, no HTML rendering, no edits to `docs/spec/*`, `docs/decisions.md`, routes, or `Settings`.
+
+**Commands run by the reviewer.**
+```
+repo root> uv run --directory apps/api ruff check .
+All checks passed!
+
+repo root> uv run --directory apps/api ruff format --check .
+13 files already formatted
+
+repo root> uv run --directory apps/api pytest tests/test_env_example.py tests/test_health.py tests/test_migrate.py -q
+25 passed, 1 warning in 0.48s
+
+repo root> uv run --directory apps/api pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials PASSED [ 16%]
+tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials PASSED [ 33%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[app] PASSED [ 50%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[owner] PASSED [ 66%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[maintenance] PASSED [ 83%]
+tests/test_isolation.py::test_migrate_refuses_an_application_role_reached_through_pguser ERROR [100%]
+5 passed, 44 deselected, 1 error in 0.36s
+
+repo root> uv run --directory apps/api pytest -q
+30 passed, 1 warning, 58 errors in 1.44s
+(all 58 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 30 + 58 = 88 total tests, matching the orchestrator's PG 18 run)
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres or read `.env` in this sandbox. The 58 database tests and mutation drills were judged from the orchestrator's `pgvector/pgvector:0.8.7-pg18` output above (`88 passed in 4.35s`, Round-0 policy/RLS drills, Round-1 `resolve_tenant` drills); GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.** None.
+
+**Verdict.** approved
