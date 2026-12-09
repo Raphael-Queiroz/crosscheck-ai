@@ -1,6 +1,6 @@
 # T-016 — Visitor token expiry
 
-- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -135,3 +135,53 @@ empty str / spaces / abc / 1.5 / str true / str false: ERR -> int_parsing
 - `minor` — Similarly, the forged-token case in `test_assistant_config_with_a_forged_or_malformed_token_is_rejected` (`apps/api/tests/test_visitors.py:244`) uses `issued_at=1`, so at the route layer a forged token would now also be rejected by expiry even if signature checking were broken (not blocking because `test_a_forged_token_is_rejected_even_when_young` at `:454-457` covers young forged tokens on `verify_token` directly, and `visitors.py:37-43` checks the signature first). Updating `:244` to a current timestamp alongside `:259` keeps that route test independent of expiry.
 
 **Verdict.** changes-requested
+
+---
+
+Round 2, on commit `559d3a4`.
+
+**Round 1 findings check.** Verified `git diff b5e517f..HEAD -- apps/api/tests/test_visitors.py` and `git diff 123b97d..HEAD`: no original acceptance test was edited, deleted, skipped, or weakened (only `now_ts()` and the two rework tests were added to `apps/api/tests/test_visitors.py`, and no production or configuration file changed since Round 1).
+- `major` (unknown-visitor DB check untested because T-012's `issued_at=1` token now expires) — **resolved**: `test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected` (`apps/api/tests/test_visitors.py:507-515`) mints a well-signed token with `issued_at=now_ts()` for a random UUID not in Postgres; confirmed locally by a direct stubbed-DB route probe that the request passes `verify_token`, executes `SELECT 1 FROM visitor WHERE id = %s`, and returns `401` with `WWW-Authenticate: Bearer` without calling `resolve_tenant`, and confirmed in the implementer's PG 18 run (`222 passed`) plus removal drill (bypassing `exists is None` in `apps/api/app/main.py:102-103` fails `test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected`).
+- `minor` (route-level forged token also expired) — **resolved**: `test_a_young_forged_token_is_rejected_on_a_tenant_route` (`apps/api/tests/test_visitors.py:518-526`) creates a real visitor via `new_token(client)` and sends a young forged token (`issued_at=now_ts()`) for that real `visitor_id`, isolating signature rejection at the route layer; confirmed locally by the direct stubbed-DB probe (returns `401` with `WWW-Authenticate: Bearer` with zero DB calls) and in the implementer's PG 18 run plus `compare_digest` drill (disabling `compare_digest` fails this test).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ABU-01` | pass | `verify_token` (`apps/api/app/visitors.py:20-44`) verifies the HMAC signature with `hmac.compare_digest` (`:37-39`) before checking `current - int(parts[2]) >= max_age_seconds` (`:40-43`), defaults `now` to `int(time.time())`, preserves T-012 behavior when `max_age_seconds is None`, and never raises on malformed or non-ASCII inputs. `require_visitor` (`apps/api/app/main.py:82-104`) passes `max_age_seconds=settings.visitor_token_ttl_hours * 3600`, returns `401` with `WWW-Authenticate: Bearer` (`:78-79`) before opening Postgres on invalid/forged/expired tokens, and verifies the `visitor` row exists (`:98-103`) before `tenant_connection` (`:107-120`) resolves the tenant key. All 43 non-DB tests in `tests/test_visitors.py` and the direct stubbed-DB route probes passed locally; all 222 tests (including the 2 new rework DB tests) and both negative drills passed in the implementer's PG 18 run. |
+| `D-019` & Architecture §6 (token expiry contract) | pass | No code changes in `apps/api/app/` since Round 1 (`git diff 3b0f32b..HEAD -- apps/api/app/` is empty). `verify_token` accepts keyword-only `max_age_seconds` and `now`, accepts `now - issued_at < max_age_seconds` (rejecting at `>= max_age_seconds`), checks signature before age, and handles falsy `now=0` / `max_age_seconds=0`. All 43 non-DB tests in `tests/test_visitors.py` passed locally; all 3 expiry DB route tests (`test_an_expired_token_gets_a_401_on_a_tenant_route`, `test_a_recent_token_of_the_same_visitor_still_works`, `test_the_ttl_comes_from_settings`) passed in the implementer's PG 18 run (`222 passed`). |
+| `R-OPS-04` & Architecture §9 (`VISITOR_TOKEN_TTL_HOURS`, Spec items 1 & 4) | pass | No config changes since Round 1 (`git diff 3b0f32b..HEAD -- .env.example docker-compose.yml .github/` is empty). `Settings.visitor_token_ttl_hours: int` (`apps/api/app/config.py:13,23-28`) is required and rejects `<= 0` via `@field_validator` `positive`; listed as `VISITOR_TOKEN_TTL_HOURS=24` with comment in `.env.example:30-31` (`test_every_setting_is_listed` passed locally), passed to `api` with `:?` in `docker-compose.yml:36`, and set to `"24"` in `.github/workflows/ci.yml:42`. `R-TEN-05` static checks in `tests/test_isolation.py` passed locally. |
+
+**Diff hygiene.** Checked `git diff origin/main...HEAD`, `git diff 123b97d..HEAD`, and `git diff 3b0f32b..HEAD -- apps/api/app/ .env.example docker-compose.yml .github/ docs/spec/ docs/decisions.md`: no original acceptance tests modified or weakened; no secrets; no new dependencies (`apps/api/pyproject.toml` and `apps/api/uv.lock` untouched); no edits to `docs/spec/*` or `docs/decisions.md`; no hard-coded limits (`* 3600` is unit conversion from `settings.visitor_token_ttl_hours`); no HTML rendering; no cookies set; no admin/maintenance credentials in request paths.
+
+**Commands run by the reviewer.**
+```
+repo root> uv run --directory apps/api ruff check .
+All checks passed!
+
+repo root> uv run --directory apps/api ruff format --check .
+22 files already formatted
+
+repo root> uv run --directory apps/api pytest tests/test_env_example.py tests/test_health.py -v
+3 passed, 1 warning in 0.46s
+
+repo root> uv run --directory apps/api pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+5 passed, 44 deselected, 1 error in 0.45s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv run --directory apps/api pytest tests/test_visitors.py -k "not (passing_challenge or failed_challenge or missing_challenge or assistant_config or unknown_visitor or before_the_key or unknown_or_expired or authorization_header or bearer_scheme or stored_ip_hash or expired_token_gets_a_401 or recent_token_of_the_same_visitor or ttl_comes_from_settings or young_forged_token_is_rejected_on_a_tenant_route)" -v
+43 passed, 23 deselected, 1 warning in 0.51s
+
+repo root> uv run --directory apps/api pytest -q
+141 passed, 1 warning, 81 errors in 3.02s
+(all 81 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 141 + 81 = 222 total tests, matching the implementer's PG 18 run)
+
+# Direct stubbed-DB route probes on GET /v1/assistants/pk_demo:
+unknown_young: 401 Bearer ['SELECT 1 FROM visitor WHERE id = %s']
+forged_young_real_visitor: 401 Bearer []
+valid_young_real_visitor: 200 ['SELECT 1 FROM visitor WHERE id = %s', 'SELECT resolve_tenant(%s)', 'SELECT name, default_locale, modules FROM tenant']
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres or read `.env` in this sandbox. The 81 database tests (`222 passed in 7.66s` on `559d3a4`) and the two negative drills (`exists is None` removal in `require_visitor` and `compare_digest` bypass in `verify_token`) were judged from the implementer's handoff output above, corroborated locally by the stubbed-DB route probes and the exact test count (`141 + 81 = 222`); GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.** None.
+
+**Verdict.** approved
