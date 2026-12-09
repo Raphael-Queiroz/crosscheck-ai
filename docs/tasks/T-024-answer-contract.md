@@ -1,6 +1,6 @@
 # T-024 — Answer generation contract and prompt
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -159,3 +159,56 @@ None.
 - No acceptance tests, `apps/api/app/providers.py`, `apps/api/app/search.py`, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` were modified. Changes are unstaged on `feat/T-024-answer-contract` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+Reviewed by Claude Code in a new session, from the files and `git diff main...HEAD` (commits b633213, 2ef35c8, 786987f). `apps/api/tests/test_answer.py` is unchanged since b633213 (`git diff b633213 HEAD -- apps/api/tests/test_answer.py` is empty).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ANS-01` | pass | `ANSWER_SCHEMA` at `apps/api/app/answer.py:16-47` equals `EXPECTED_SCHEMA` (`test_answer.py:184` passes). Strict Pydantic models with `extra="forbid"`, `strict=True` and non-blank `quote`/`text`/`language` at `answer.py:73-101`; `parse_answer` at `answer.py:137-144` uses `model_validate_json` with no cleanup. All 19 invalid cases of `test_invalid_output_is_rejected` and the 29 extra unit tests pass. |
+| `R-ANS-05` | pass | `generate_answer` at `answer.py:147-177`: `MAX_ATTEMPTS = 2` (line 14, fixed by the requirement, no configuration key per spec); a non-`ok` generation returns at once (lines 163-168); an `ok` generation that fails parsing is retried with the same `messages`, `ANSWER_SCHEMA` and `slots`; otherwise `invalid`. Every `Generation` is kept in order. Tests `test_invalid_output_twice_is_refused_after_two_calls` (`test_answer.py:389`), `test_a_provider_limit_or_error_is_not_retried` (`:403`), `test_a_limit_on_the_retry_is_reported` pass. |
+| `R-ANS-08` | pass | `build_messages` at `answer.py:117-134`: system message is `SYSTEM_PROMPT` only; question and chunks go in the user message as `json.dumps(..., ensure_ascii=False)`, numbered from 1 in `hits` order. `test_a_chunk_that_poses_as_instructions_or_another_chunk_stays_one_chunk_of_data` (`test_answer.py:311`) and `test_a_question_that_poses_as_instructions_stays_data` pass. Live (orchestrator, free slots only, US$ 0): free-gemini injection case passed 5 of 5 runs. |
+| `R-LNG-01` | pass (prompt rule) | Rule 2 of `SYSTEM_PROMPT` (`answer.py:58-60`); the prompt equals the spec text (`test_the_system_prompt_is_the_one_in_the_spec` passes). Live (orchestrator): free-gemini cross-language case passed 4 of 5 runs (the failure was in the first run, message not captured). The measurement belongs to the T-028 "language correct" metric. |
+
+**Commands run by the reviewer.** From `apps/api`, Postgres up via docker compose. The live test was not run by the reviewer (orchestrator ran it; results above and in Findings).
+
+`uv run ruff check .`
+```
+All checks passed!
+```
+`uv run ruff format --check .`
+```
+41 files already formatted
+```
+`uv run --env-file ../../.env pytest`
+```
+tests\test_search_unit.py .............................................. [ 87%]
+.......                                                                  [ 88%]
+tests\test_visitors.py ................................................. [ 97%]
+.................                                                        [100%]
+================= 596 passed, 2 skipped, 1 warning in 16.94s ==================
+```
+`uv run pytest tests/test_answer.py tests/test_answer_unit.py tests/test_answer_live.py`
+```
+tests\test_answer.py ....................................                [ 53%]
+tests\test_answer_unit.py .............................                  [ 97%]
+tests\test_answer_live.py ss                                             [100%]
+======================== 65 passed, 2 skipped in 0.24s ========================
+```
+(The 2 skips are the live tests, skipped without `CROSSCHECK_LIVE_TESTS=1`. The 1 warning is an opentelemetry deprecation inside FastAPI's package.)
+
+What the diff must not contain, checked:
+- Unrelated changes: none in the implementation. The `docs/tasks/T-023-hybrid-search.md` line and the T-023 row of `docs/PLAN.md` come from the orchestrator commit 2957063 ("docs: T-023 done"), which is on this branch but not yet on `main`; the T-024 row is the orchestrator's status update. `providers.py` and `search.py` are untouched.
+- Secrets: none. Only fake values (`sk-free`, `sk-paid-val`) inside unit tests.
+- New dependencies: none (`pyproject.toml` and `uv.lock` unchanged).
+- Hard-coded limits: only `MAX_ATTEMPTS = 2`, which is the requirement itself (`R-ANS-05`); the spec adds no configuration key.
+- Environment reads in `answer.py`: none (no `os`, `environ` or `getenv`).
+- Model output rendered as HTML: not applicable (no rendering in this task).
+- Live test: skipped as a whole unless `CROSSCHECK_LIVE_TESTS=1`; keeps only `paid == false` slots, asserts so twice, exposes only that slot's key to `ProviderLayer`, and uses a usage store that fails on any call (`test_answer_live.py:80-112`). The `AGENTS.md` section 8 row is added.
+
+**Findings.**
+- `minor` — `AnswerGenerator` Protocol (`answer.py:104-107`) is not named in the spec. It only types the `layer` argument and changes no behavior; acceptable.
+- `minor` — `test_answer_unit.py:26` imports private helpers from `test_answer_live.py`, so CI imports the live module. Harmless (the module only reads the environment at collection when the flag is set), but it couples the two files.
+- `minor` — The cross-language live case passed 4 of 5 runs on free-gemini. This is model behavior, not a code defect; the T-028 "language correct" metric is where it is measured. Worth watching in the baseline table.
+- Pre-existing defect outside T-024 (not a finding of this task): on free-groq both live cases end with outcome `error`; the provider layer logs `slot free-groq: unusable answer, HTTP 403`. A probe showed Groq's Cloudflare answers `403 error code: 1010` to urllib's default `Python-urllib` User-Agent and 200 with any other User-Agent, same key. The cause is `urllib_transport` in `apps/api/app/providers.py` (T-021). It needs its own fix task; until then the free-groq slot is unusable in production and the T-024 live test cannot pass on that slot.
+
+**Verdict.** approved
