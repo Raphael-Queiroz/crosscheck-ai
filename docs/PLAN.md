@@ -31,8 +31,11 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | todo | 0 |
 | T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | todo | 0 |
 | T-015 | Golden-set verification script | R-EVL-02 | no | approved | 0 |
+| T-016 | Visitor token expiry (`VISITOR_TOKEN_TTL_HOURS`, D-019) | R-ABU-01 | yes | todo | 0 |
 
-Gap found in T-011: no task builds `GET /v1/documents/{id}/file`, so the API and file-URL checks of `R-TEN-03` and all of `R-TEN-04` have no owner yet. Owner to place them (suggestion: a task in M3 next to T-030, or inside T-033).
+Gap found in T-011: no task built `GET /v1/documents/{id}/file`. The owner placed it in M2 as T-026a, which also takes the API and file-URL checks of `R-TEN-03` and all of `R-TEN-04`.
+
+T-016 runs after T-015 and before the curation tasks.
 
 T-013 and T-014 run in parallel with T-010 to T-012 and never see system answers. The curator decides the size of each golden set and justifies it in the curation report (coverage of the documents, margin of error, cost per evaluation run).
 
@@ -49,6 +52,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | todo | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | todo | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | todo | 0 |
+| T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | todo | 0 |
 | T-027 | Seed command | R-ING-06 | no | todo | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |

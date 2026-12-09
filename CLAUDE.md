@@ -40,6 +40,14 @@ How to run AGY:
 - Keep a task small enough to review in one sitting: one behavior, one pull request.
 - Write the acceptance tests before handing over, and confirm they fail for the right reason.
 
+## Secrets and `.env`
+
+Added after a session printed the real `.env` into a transcript (2026-12-08).
+
+- Never print `.env`: no `cat`, `Get-Content`, `type`, `grep`, `Select-String` or any other command whose output shows its values.
+- Never test a command that edits `.env` against the real file. Test it on a fake file at an absolute path in a scratch folder, and check the current folder before the command writes anything.
+- To check keys, print only their names with `ok` or `EMPTY`.
+
 ## Reviewing
 
 - Use a new session, so the review starts from the files and not from what you remember writing.
