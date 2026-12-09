@@ -1,6 +1,6 @@
 # T-029a — Accent check: search with and without accents
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -73,12 +73,58 @@ The implementer adds database tests (the `db` fixture and a stub embedder, as in
 ## Handoff (implementer)
 
 **What changed.**
+- `apps/api/app/accent_check.py`:
+  - `strip_accents(text: str) -> str`: Unicode NFD decomposition, drops characters with `unicodedata.combining(ch) != 0`, returns NFC (`ç` -> `c`, plain text unchanged).
+  - `reference_rank(hits, sources, titles) -> int | None`: validates every source's `document_slug` against `titles` (raising `ValueError` on missing slugs) and returns the 1-based position of the first hit matching any `(titles[slug], page)`, or `None`.
+  - `summarize_accent_check(items, *, threshold)` and `render_markdown(meta, summary, items)`: computes the summary metrics (answerable items with reference page in top `RETRIEVAL_TOP_K` with/without accents; disjoint rank-change counts for worse, better, page lost, page found; below-threshold counts for answerable and unanswerable items with/without accents or `—` when unset; questions without accents) and renders the Markdown report with a summary table and a changed-items table listing only items whose `rank` changed (answerable items, including lost/found) or whose `below_threshold` flipped (any item), excluding similarity-only shifts (spec check 2a).
+  - `run_accent_check(...)`: validates tenant slug, flag bounds, golden items and source slugs up front; opens one `app`-role connection (`resolve_tenant`, `set_tenant`, `tenant_scope`); embeds via `providers.embed_query` and searches via `app.search.search` with `top_k`, `candidates`, `rrf_k` and `lacks_evidence` from `Settings`; embeds and searches once when `strip_accents(question) == question` and reuses the result for both versions; tracks paid embedding cost in `Decimal` (counting only `key == "paid"` calls) and raises `PaidCapReached` before the next embedding call when `paid_cost_usd >= max_paid_usd` without writing any file (allowing the final call to finish if it crosses the cap, spec check 1); sleeps `interval_seconds` strictly between embedding calls; lets `LimitReached` and `ProviderError` abort immediately without writing any file (spec check 3a); writes `eval/results/<date>-<tenant>-accents.json` (with `meta` including `tenant`, `date`, `golden_version`, `embedding_model`, `top_k`, `threshold`, `items`, `max_paid_usd`, `interval_seconds`, `embedding_calls`, `paid_cost_usd`, plus `summary` and per-item entries) and `.md` atomically via `_write_bytes_atomic`. Calls no answer model and no judge, and writes nothing to the database except what `ProviderLayer` records in `usage_counter`.
+  - `main(argv)`: CLI `python -m app.accent_check <tenant> --max-paid-usd <USD> --interval-seconds <S>` requiring both flags; rejects non-finite or `<= 0` `--max-paid-usd` and non-finite or `< 0` `--interval-seconds` before reading any configuration (spec check 1c); prints single-line secret-redacted errors to stderr and returns `1` on unknown tenant, missing golden file, invalid configuration, paid cap reached, `LimitReached`, `ProviderError`, or other runtime failure.
+- `AGENTS.md`: added the `python -m app.accent_check <tenant> --max-paid-usd <USD> --interval-seconds <S>` command row to section 8.
+- `apps/api/tests/test_accent_check_db.py`: 8 Postgres-backed tests using the real `db` fixture and stub embedders/`StubTransport` covering single embedding for plain questions and pacing strictly between calls, paid-cap abort before the next call with no files written + final-call overshoot allowed + free calls excluded from paid cap, full JSON and Markdown coverage of all rank transitions (worse, better, lost, found), threshold flips (answerable and unanswerable), similarity-only exclusion from the diff table, RLS isolation, zero DB writes and tenant-scoped non-leaking logs, unset threshold and empty corpus handling, immediate abort with no files on `LimitReached`/`ProviderError`, unknown `public_key`/unknown source slug rejection, and end-to-end `main()` against Postgres with `ProviderLayer` + `PgUsageStore` + `StubTransport` (free run, paid-cap abort, redacted `ProviderError` abort).
+- `apps/api/tests/test_accent_check_extra_unit.py`: 7 pure unit tests (keeping acceptance test `tests/test_accent_check_unit.py` untouched) covering `strip_accents` NFD/uppercase edge cases, `reference_rank` empty/multi-source error cases, `summarize_accent_check`/`render_markdown` unset-threshold and missing-similarity formatting, CLI rejection of `0`/`nan`/`inf` before configuration, and single-line secret-redacted CLI errors on unknown tenant, missing golden file, and invalid configuration.
 
 **Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  69 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_accent_check_unit.py tests/test_accent_check_db.py` (exit 0):
+  ```
+  tests\test_accent_check_unit.py ....                                     [ 33%]
+  tests\test_accent_check_db.py ........                                   [100%]
+  ======================== 12 passed, 1 warning in 2.57s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_accent_check_unit.py tests/test_accent_check_extra_unit.py tests/test_accent_check_db.py` (exit 0):
+  ```
+  tests\test_accent_check_unit.py ....                                     [ 21%]
+  tests\test_accent_check_extra_unit.py .......                            [ 57%]
+  tests\test_accent_check_db.py ........                                   [100%]
+  ======================== 19 passed, 1 warning in 2.77s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 1 — 971 passed, 3 skipped in `test_answer_live.py`, 2 known sandbox-proxy failures in untouched `tests/test_transport_user_agent.py`):
+  ```
+  tests\test_transport_user_agent.py FF.                                   [ 89%]
+  tests\test_verify.py ..............................                      [ 92%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ...
+  =========================== short test summary info ===========================
+  FAILED tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent
+  FAILED tests/test_transport_user_agent.py::test_the_user_agent_is_never_urllib_default
+  ======= 2 failed, 971 passed, 3 skipped, 1 warning in 84.40s (0:01:24) ========
+  ```
 
 **Deviations from the spec.**
+- `meta` in the JSON output also records `max_paid_usd` and `interval_seconds` alongside the required fields (`tenant`, `date`, `golden_version`, `embedding_model`, `top_k`, `threshold`, `items`, `embedding_calls`, `paid_cost_usd`) so each artifact preserves the exact CLI cap and pacing it ran with.
 
 **Notes.**
+- The two failures in untouched `tests/test_transport_user_agent.py` are the known terminal sandbox proxy rejection (`400 Direct IP access is not allowed` on loopback `127.0.0.1`). All 19 T-029a tests (4 acceptance, 7 extra unit, 8 Postgres DB) and all 952 other non-live tests passed.
+- No acceptance test (`tests/test_accent_check_unit.py`), `app/search.py`, `app/pipeline.py`, `app/eval.py`, migrations, prompts, `pyproject.toml`, `uv.lock`, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified; `.env` was never read and no real provider or network call was run. Changes remain unstaged on `feat/T-029a-accent-check` for the orchestrator.
 
 ## Review (reviewer)
 
