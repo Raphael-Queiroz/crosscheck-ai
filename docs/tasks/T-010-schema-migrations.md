@@ -1,6 +1,6 @@
 # T-010 — Schema, migrations and database roles
 
-- **Status:** in-progress (spec check)
+- **Status:** in-progress (implementation)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
@@ -31,6 +31,7 @@
    - `chunk.page int not null` with `check (page >= 1)` (D-005). `chunk.tsv tsvector` stays a plain nullable column; T-020/T-023 fill it. `chunk.embedding vector(N)` where N is the `embed_dim` passed to the migration command (no literal 768 in the SQL; use a placeholder that the runner replaces with the integer).
    - `usage_counter`: `unique (scope, key, window_start)`, `count int not null default 0`.
    - Deleting a tenant deletes its rows (`on delete cascade` on the tenant-scoped foreign keys).
+   - **Types and nullability (answers spec check 1 and 2).** Not null: `tenant.slug`, `name`, `kind`, `default_locale`, `public_key`; `visitor.ip_hash`; `document.title`, `source_type`, `sha256`, `status`; `chunk.page`, `ordinal`, `text`; `conversation.visitor_id`, `channel`; `message.role`, `text` (an assistant message stores the text shown to the visitor, including refusals); `usage_counter.scope`, `key`, `window_start`, `count`; `block_log.reason`, `scope`. Every other column is nullable. `document.effective_date` is `date` (the manifest gives a full date). `message.cost_usd` is unconstrained `numeric`, so amounts like 0.000005 are kept exactly. Counts and token figures are `int`. `conversation.visitor_id` references `visitor(id) on delete cascade`; `tenant.owner_visitor_id` references `visitor(id) on delete set null`.
    - No row-level security, no policies, no `resolve_tenant` function (T-011). No vector index (D-008).
 3. **Roles** (architecture section 4), created by the migration command, idempotently:
    - `owner`: `NOLOGIN`, owns every table.
@@ -73,6 +74,14 @@ Confirmed failing for the right reason before hand-off: collection stops with `M
 **Out of scope.** Row-level security, policies, `resolve_tenant`, `SET LOCAL app.tenant_id` in request code (T-011). Any new route or `Settings` field. `docker-compose.prod.yml`, the deploy job, `docs/spec/*`, `docs/decisions.md`.
 
 ## Spec check (implementer, before any code)
+
+1. **Unspecified column types and nullability (`architecture.md` section 3 vs. `What to build` #2):**
+   - `document.effective_date`: should this be `date` (nullable, requiring full `YYYY-MM-DD`) or `text` (nullable, allowing partial publication dates such as a year or month-year on FAA handbooks)?
+   - `message.text`: should this be nullable (since `architecture.md` section 5 stores assistant answers in `statements` and refusals carry no answer text) or `not null`?
+   - `message.cost_usd`: confirm unconstrained `numeric` (nullable), so small per-call amounts like `$0.000005` (D-017) and `$0.0012551` (T-004) are stored exactly without truncation.
+2. **Foreign key on `conversation.visitor_id` (`What to build` #2 vs. `tests/test_schema.py:182-183, 224`):** `What to build` #2 names `owner_visitor_id` as referencing `visitor` on `tenant` but does not mention an FK on `conversation.visitor_id`, while `test_schema.py` always inserts a `visitor` first. Confirm `conversation.visitor_id` should be `uuid not null references visitor(id)` (with default `ON DELETE NO ACTION`).
+
+Answered in the Spec section by the writer (What to build, item 2, "Types and nullability"). Spec check closed.
 
 ## Handoff (implementer)
 
