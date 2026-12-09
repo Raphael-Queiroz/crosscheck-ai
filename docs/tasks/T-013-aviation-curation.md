@@ -1,6 +1,6 @@
 # T-013 — Curation: aviation sources, manifest and golden set
 
-- **Status:** in-progress (curation)
+- **Status:** ready-for-review (independent review of every item, see Notes for the independent reviewer)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** Claude Code (master curator) with research and writer subagents, one per document
@@ -45,5 +45,25 @@ The owner set this flow for curation (it replaces the usual roles of `AGENTS.md`
 No questions; the flow and the rules are the owner's.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `seed/manifest.yaml` — the three current FAA files (slug, title, source type, URL, revision, date, language, pages, bytes, sha256).
+- `eval/golden/aviation.jsonl` — 50 items: 23 `direct`, 7 `hard`, 15 `unanswerable`, 5 `cross_language` (Portuguese questions); 35 answerable. Sources: 15 on `faa-h-8083-30b` (one per chapter 1–14, plus a second page for a two-passage item), 13 on `ac-43-13-1b-chg1` (one per chapter 1–13), 9 on `ac-43-9d` (8 sections, plus a second page for a two-passage item).
+- The curation report comes after this review, so it can state the review outcome.
+
+**Verification output.**
+```
+apps/api> uv run python -m app.golden_check ../../eval/golden/aviation.jsonl --pdf-dir ../../spikes/data/faa-current
+Summary: 50 items, 37 sources checked, 0 problems          (exit 0)
+sha256 of spikes/data/faa-current/*.pdf = the three values in seed/manifest.yaml
+```
+
+**Deviations from the spec.** None.
+
+**Notes for the independent reviewer (AGY).** You did not see the writing; work only from these files.
+- Golden set: `eval/golden/aviation.jsonl`. Corpus as text, one file per page, from the same extractor ingestion will use: `spikes/data/faa-current/pages/<document_slug>/pNNNN.txt` (page `N` = position in the PDF, 4 digits, from 1).
+- For each **answerable** item: read only the stated page file(s). Can the question be answered from that page alone, and does the page support the `reference_answer` (not just the quote)? Is the question clear and fair for its `type`? For `cross_language`, is the Portuguese question and answer faithful to the English page?
+- For each **unanswerable** item: search all three page folders with several keywords and synonyms. Does any page answer it, fully or in part? Name the page if so.
+- Fill the Review section with one row per item: `id` | `ok` or `fix` | evidence (page read, or the searches run for unanswerable items) and, for `fix`, what is wrong. Then a short list of findings classified `blocker` / `major` / `minor` and a verdict. A `fix` on any item is at least `major`.
 
 ## Review (reviewer)
