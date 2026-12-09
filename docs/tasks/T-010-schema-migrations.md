@@ -1,6 +1,6 @@
 # T-010 — Schema, migrations and database roles
 
-- **Status:** changes-requested (rework round 1: add the unit tests in the Review finding, then update the Handoff)
+- **Status:** approved
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
@@ -180,3 +180,15 @@ docker compose -p t010 --env-file <throwaway> up --build -d api
 - `minor` — `_secrets_to_redact` also redacts the URL-decoded password; fine, just more than needed.
 
 **Verdict.** changes-requested
+
+Round 2, on commit `85dcc6d`.
+
+The `major` finding is closed: `apps/api/tests/test_migrate.py` covers missing and blank keys, invalid `EMBED_DIM`, the applied and empty outputs, `render_migration` validation, and redaction of the admin URL and both passwords. No other file changed since round 1.
+
+```
+apps/api> uv sync --locked; uv run ruff check .  -> All checks passed!
+apps/api> uv run ruff format --check .           -> 11 files already formatted
+apps/api> uv run pytest -q                       -> 38 passed in 0.93s   (throwaway pgvector 0.8.7-pg18)
+```
+
+**Verdict.** approved
