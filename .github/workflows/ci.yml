@@ -36,6 +36,9 @@ jobs:
       APP_DB_PASSWORD: app_test
       MAINTENANCE_DB_PASSWORD: maint_test
       EMBED_DIM: "768"
+      SESSION_SECRET: ci-session-secret-not-used-anywhere-else
+      # Cloudflare documented Turnstile test secret (always passes); tests replace the call anyway.
+      TURNSTILE_SECRET: 1x0000000000000000000000000000000AA
     defaults:
       run:
         working-directory: apps/api

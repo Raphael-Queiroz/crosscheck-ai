@@ -10,7 +10,9 @@ TEST_DATABASE_URL = "postgresql://test-host/test-db"
 
 @pytest.fixture
 def client():
-    main.app.dependency_overrides[get_settings] = lambda: Settings(database_url=TEST_DATABASE_URL)
+    main.app.dependency_overrides[get_settings] = lambda: Settings(
+        database_url=TEST_DATABASE_URL, session_secret="unused", turnstile_secret="unused"
+    )
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
 
