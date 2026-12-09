@@ -7,6 +7,7 @@ import math
 import os
 import shutil
 import sys
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -302,6 +303,32 @@ class Ingestor:
                 "WHERE id = %s AND tenant_id = %s",
                 (reason, document_id, tenant_id),
             )
+
+
+def run_worker(
+    ingestor: Ingestor,
+    stop: threading.Event,
+    poll_seconds: float,
+) -> None:
+    """Recover interrupted documents once, then run `ingestor.run_once` until stopped (D-025)."""
+    if isinstance(poll_seconds, bool) or not math.isfinite(poll_seconds) or poll_seconds <= 0:
+        raise ValueError("poll_seconds must be a positive finite number")
+    if stop.is_set():
+        return
+    try:
+        ingestor.recover_interrupted()
+    except Exception:
+        logger.exception("Ingestion worker failed to recover interrupted documents")
+        stop.wait(poll_seconds)
+    while not stop.is_set():
+        try:
+            processed = ingestor.run_once()
+        except Exception:
+            logger.exception("Ingestion worker iteration failed")
+            stop.wait(poll_seconds)
+            continue
+        if not processed:
+            stop.wait(poll_seconds)
 
 
 def reembed_tenant(

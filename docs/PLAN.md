@@ -51,8 +51,8 @@ Done when: the first evaluation table (baseline) exists.
 | T-022 | Ingestion worker and document states | R-ING-03..05 | no | done | 0 |
 | T-023 | Hybrid search | R-RET-01..03 | no | done | 0 |
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | done | 0 |
-| T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | approved | 0 |
-| T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | todo | 0 |
+| T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | done | 0 |
+| T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | approved | 1 |
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | todo | 0 |
 | T-027 | Seed command | R-ING-06 | no | todo | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
@@ -73,6 +73,10 @@ Input from T-004 for T-021 (done in T-021): only two free answer providers are l
 Pending from the T-020 review (owner, 2026-12-09): `CHUNK_OVERLAP` close to `CHUNK_CHARS` makes a long token without spaces produce many near-identical chunks (hard cuts advance only `CHUNK_CHARS - CHUNK_OVERLAP`). Fix it where the configuration is validated (`Settings` in `apps/api/app/config.py`), with no new task.
 
 Pending (owner, 2026-12-09): investigate whether AGY ran commands outside its permissions in the T-013 review (see the M1 open risks). Not investigated yet.
+
+For T-033 from T-026 (owner, 2026-12-09, D-025 point 7): (1) start `ingest.run_worker` inside the API process; (2) only from then on does the API container receive the maintenance database credential (`DATABASE_URL_MAINTENANCE`); (3) the second half of the T-022 review item, which T-026 does not fix: the `ready`/`failed` updates do not check that the document is still `processing`, and from T-033 on `seed` and the worker can run at the same time.
+
+Open minors from the T-026 review (2026-12-09), for the next task that touches each area: uvicorn's own access and error lines are not JSON yet (`R-OPS-02`); a question holding a lone surrogate character passes validation and fails with `500` after the embedding call; on a threshold refusal `message.retrieved` stores the hits found although D-025 point 5 says "each chunk sent" (T-028 may want them; settle it there).
 
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 

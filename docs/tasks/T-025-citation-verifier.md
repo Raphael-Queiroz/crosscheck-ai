@@ -1,6 +1,6 @@
 # T-025 — Citation verifier and outcomes
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
