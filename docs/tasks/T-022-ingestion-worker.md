@@ -1,6 +1,6 @@
 # T-022 — Ingestion worker and document states
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -135,3 +135,40 @@ None.
 - No acceptance tests, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-022-ingestion-worker` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ING-03` | pass | `app/ingest.py:65-115`: SHA-256 computed while streaming the copy (`:79-88`), row inserted with title, `source_type='pdf'`, source URL, revision, effective date, hash, language, `pending`, relative `file_path` `<tenant>/<doc>.pdf` (`:76`, `:91-110`); copy happens before the insert and the file is removed if the insert or commit fails (`:111-114`), so row and file exist together. `page_count`/`char_count` written at `ready` (`:282-290`). `tests/test_ingest.py::test_add_document_copies_the_file_and_records_metadata_and_hash`, `::test_file_path_is_relative_to_the_data_directory` pass. |
+| `R-ING-04` | pass | Claim: one statement with `ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1` + `UPDATE ... RETURNING`, committed on connection exit, `maintenance` role (`:142-163`); `recover_interrupted` on `maintenance` (`:170-176`). Processing: document read under `app` + `set_tenant`, connection closed before extraction and embedding (`:215-220`); `extract_pages` once, `NoTextError` check, `page_count`/`char_count` from the pages (`:237-247`); one `embed` call with no open connection (`:249`); delete old chunks + insert new chunks with the document's `tenant_id` + `ready` in one `app` transaction (`:254-291`). Failures: `no_text`, `limit_reached`, `embedding_failed`, `file_missing` (missing `file_path`, missing file, or `FileNotFoundError` during extraction), `internal_error` logged with document and tenant id and not re-raised (`:184-202`, `:231-240`); `_mark_failed` deletes chunks and sets `failed` in one `app` transaction (`:293-304`). File path resolved and confined to `<data_dir>/<tenant_id>` (`:204-212`). All 14 R-ING-04 acceptance tests in `tests/test_ingest.py` pass, including `test_concurrent_claims_never_take_the_same_document` and `test_document_left_processing_by_a_killed_worker_is_picked_up_again`. |
+| `R-ING-05` | pass | Every chunk insert sets `embedding_model` (`:263-277`). `reembed_tenant` reads the tenant's chunks under `app` + `set_tenant` ordered by `document_id, ordinal, id`, embeds outside any transaction with one call, then writes every vector and the model name in one `UPDATE ... FROM unnest(...)` statement scoped by `tenant_id` and RLS (`:307-346`); an `embed` exception propagates before any write. CLI `python -m app.ingest reembed <slug>` (`:374-449`): resolves the slug on `maintenance` and exits 1 with `Unknown tenant slug` before `ProviderSettings` is loaded or a provider is built (`:417-426`); loads `ProviderSettings` only, `PgUsageStore` on `DATABASE_URL` (`:428-442`); stdout is only the count (`:448`); errors redact both URLs and their passwords (`:355-371`, `:419-422`, `:443-446`); `ProviderSettings` holds no key values (`app/providers.py:70-86`), so its validation message carries no secret. `.env.example` gains `DATABASE_URL_MAINTENANCE=` without a value; `AGENTS.md` section 8 row added. `tests/test_ingest.py::test_reembedding_a_tenant_leaves_no_chunk_with_the_old_model`, `::test_failed_reembedding_keeps_every_old_vector`, and `tests/test_ingest_unit.py::test_cli_unknown_slug_exits_nonzero_with_message_and_no_provider_call` pass. |
+| `R-TEN-05` | pass | Only `app/ingest.py` (worker module, allowed by the writer in `tests/test_isolation.py:23`) reads `DATABASE_URL_MAINTENANCE`, and only inside the CLI `main` (`:401`); `Ingestor` and `reembed_tenant` take connection strings as parameters. No route imports it. `tests/test_isolation.py` passes. |
+
+**Commands run by the reviewer.** From `apps/api`, Postgres running via `docker compose`.
+
+- `uv run --env-file ../../.env pytest -q` (exit 0):
+  ```
+  ........................................................................ [ 98%]
+  ........                                                                 [100%]
+  ============================== warnings summary ===============================
+  .venv\Lib\site-packages\fastapi\telemetry\_api.py:10
+    ... DeprecationWarning: The opentelemetry._logs module is deprecated since version 1.46.0 ...
+  440 passed, 1 warning in 12.87s
+  ```
+- `uv run --env-file ../../.env pytest tests/test_ingest.py tests/test_ingest_unit.py tests/test_isolation.py -q` (exit 0):
+  ```
+  100 passed in 8.15s
+  ```
+- `uv run ruff check .` (exit 0): `All checks passed!`
+- `uv run ruff format --check .` (exit 0): `33 files already formatted`
+- `git diff a167667 HEAD -- apps/api/tests/test_ingest.py apps/api/tests/test_isolation.py`: empty (the implementer did not touch the acceptance tests). `git diff main...HEAD --name-only`: no `pyproject.toml`, `uv.lock` or `package*.json` change, so no new dependency.
+
+Other checks: no hard-coded limit (chunk sizes, model name and data folder are parameters; `shutil.COPY_BUFSIZE` is the stdlib copy buffer); no secret in the diff; no unrelated change (`docs/PLAN.md` status line only); no model output rendered.
+
+**Findings.**
+- `minor` — `Ingestor.__init__` validates the chunk parameters by calling `chunk_pages([], chunk_chars, chunk_overlap)` for its side effect; it reads as dead code. A direct call to the validation would say what it does. `app/ingest.py:132`
+- `minor` — The `ready` and `failed` updates do not check `status = 'processing'`. That is safe for the single worker the spec assumes. If T-026 ever runs `recover_interrupted` while a worker is busy, or runs two workers, the same document can be processed twice. Note for T-026. `app/ingest.py:282-290`, `:300-304`
+- `minor` — If `_mark_failed` itself raises (for example, the database is unreachable), the exception leaves `run_once` and the document stays `processing` until the next `recover_interrupted`. The T-026 loop must catch exceptions from `run_once`. `app/ingest.py:184-202`
+- `minor` — `reembed_tenant` does not lock the tenant's chunks between the read and the write. If a document is re-ingested in that window, its new chunks are skipped and keep the worker's model name. The return value is the real `rowcount`. This is harmless while the worker and the command both use `EMBED_MODEL`. `app/ingest.py:317-346`
+- `minor` — `tests/test_ingest_unit.py` stubs Postgres with a fake of about 300 lines that matches exact SQL strings. Reformatting any query in `ingest.py` breaks those tests without a behavior change. The real behavior is already covered by `tests/test_ingest.py`. `tests/test_ingest_unit.py:41-330`
+
+**Verdict.** approved
