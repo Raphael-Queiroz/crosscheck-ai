@@ -321,7 +321,7 @@ def test_an_english_question_gets_a_verified_answer_with_sources_and_usage(api, 
     assert isinstance(usage["latency_ms"], int) and usage["latency_ms"] >= 0
     assert layer.embedded == [EN_QUESTION]
     assert len(layer.calls) == 1
-    assert layer.calls[0]["slots"] == [FREE_GEMINI]
+    assert layer.calls[0]["slots"] is None  # no profile: LLM_PIN_SLOT still applies
 
 
 def test_a_portuguese_question_is_answered_in_portuguese(api, world):
