@@ -1,6 +1,6 @@
 # T-020 — PDF text extraction and page-bound chunking
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -78,5 +78,46 @@ No other questions.
 Answered in the Spec section by the writer (Acceptance tests, answer to spec check 1). Spec check closed.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/chunking.py` — new module defining frozen dataclass `Chunk(page, ordinal, text)`, `NoTextError` (`reason = "no_text"`), `chunk_pages(pages, chunk_chars, chunk_overlap)` (per-page word-boundary chunking with overlap, hard-cut fallback when a window holds no whitespace, stripped contiguous slices, 1-based page numbers preserved across empty pages, 0-based document ordinals), and `chunk_document(path, chunk_chars, chunk_overlap)` reusing `app.pdf.extract_pages`.
+- `apps/api/app/config.py` — added `chunk_chars: int = 1000` and `chunk_overlap: int = 150` to `Settings`, with field/model validators rejecting `chunk_chars <= 0`, `chunk_overlap < 0`, and `chunk_overlap >= chunk_chars`.
+- `.env.example` — added `CHUNK_CHARS=` and `CHUNK_OVERLAP=` with one-line comments documenting their architecture section 9 defaults and no values.
+- `apps/api/tests/test_chunking_unit.py` — 50 unit tests covering branches beyond the acceptance tests: frozen/hashable `Chunk`, empty/whitespace page lists, zero-page PDFs, parameter validation before reading the PDF (including rejecting `bool`), `chunk_overlap=0`, `chunk_chars=1`, words ending exactly at `chunk_chars`, overlong words before/after prose and large whitespace gaps without redundant suffix chunks, `pypdf`-style leading blank lines, `chunk_overlap = chunk_chars - 1`, Unicode/NBSP preservation, a monotonic full-coverage invariant check across tricky inputs, and extra `Settings` validation/env-override cases.
+
+**Verification output.**
+- `uv run --directory apps/api pytest tests/test_chunking.py tests/test_env_example.py tests/test_golden_check.py tests/test_golden_check_unit.py` (exit 0):
+  ```
+  tests\test_chunking.py .....................                             [ 23%]
+  tests\test_env_example.py .                                              [ 24%]
+  tests\test_golden_check.py .....................................         [ 65%]
+  tests\test_golden_check_unit.py ...............................          [100%]
+
+  ============================= 90 passed in 0.98s ==============================
+  ```
+- `uv run --directory apps/api pytest tests/test_chunking_unit.py` (exit 0):
+  ```
+  tests\test_chunking_unit.py ............................................ [ 88%]
+  ......                                                                   [100%]
+
+  ============================= 50 passed in 0.38s ==============================
+  ```
+- `uv run --directory apps/api ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `uv run --directory apps/api ruff format --check .` (exit 0):
+  ```
+  25 files already formatted
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- `_validate_chunk_params` also rejects `bool` values (`True`/`False`) with `ValueError` so booleans cannot slip past `int` range checks.
+- When advancing to the next chunk after a whitespace break, `min_progress = min(after_chunk, next_word_end - chunk_chars)` prevents emitting redundant suffix chunks before an overlong word or a whitespace run wider than `chunk_chars`, while preserving full overlap on normal prose.
+- Full database test suite (`uv run --env-file ../../.env pytest`) was not run here (Postgres and `.env` are not available in this session); left for the reviewer as noted under Verification.
+- No acceptance tests, `app/pdf.py`, `app/text.py`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-020-page-chunking` for the orchestrator to commit.
 
 ## Review (reviewer)
