@@ -16,6 +16,7 @@ from app.config import Settings, get_settings
 from app.visitors import hash_ip, issue_token, verify_token
 
 SECRET = "test-session-secret-0123456789abcdef"
+TTL_HOURS = 24
 # Cloudflare's documented test secret that always fails; never reaches the network here.
 TURNSTILE_TEST_SECRET = "2x0000000000000000000000000000000AA"
 
@@ -137,6 +138,7 @@ def client(db):
         database_url=db.app,
         session_secret=SECRET,
         turnstile_secret=TURNSTILE_TEST_SECRET,
+        visitor_token_ttl_hours=TTL_HOURS,
     )
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
@@ -337,7 +339,12 @@ def test_the_bearer_scheme_is_case_insensitive(client, challenge, tenants):
 @pytest.mark.parametrize("field", ["session_secret", "turnstile_secret"])
 @pytest.mark.parametrize("value", ["", "   "])
 def test_blank_secrets_are_refused(field, value):
-    values = {"database_url": "postgresql://x/y", "session_secret": "s", "turnstile_secret": "t"}
+    values = {
+        "database_url": "postgresql://x/y",
+        "session_secret": "s",
+        "turnstile_secret": "t",
+        "visitor_token_ttl_hours": 24,
+    }
     values[field] = value
 
     with pytest.raises(ValueError):
@@ -420,3 +427,111 @@ def test_assistant_config_of_an_active_sandbox_has_empty_lists(client, challenge
         "suggested_questions": [],
         "notices": [],
     }
+
+
+# --- T-016: visitor token expiry (D-019) --------------------------------------------------
+
+ISSUED = 1_765_000_000
+MAX_AGE = TTL_HOURS * 3600
+
+
+def test_a_token_younger_than_the_max_age_is_accepted():
+    visitor_id = uuid.uuid4()
+    token = issue_token(visitor_id, SECRET, issued_at=ISSUED)
+
+    assert verify_token(token, SECRET, max_age_seconds=MAX_AGE, now=ISSUED + MAX_AGE - 1) == (
+        visitor_id
+    )
+
+
+@pytest.mark.parametrize("age", [MAX_AGE, MAX_AGE + 1, 10 * MAX_AGE])
+def test_a_token_at_or_past_the_max_age_is_rejected(age):
+    token = issue_token(uuid.uuid4(), SECRET, issued_at=ISSUED)
+
+    assert verify_token(token, SECRET, max_age_seconds=MAX_AGE, now=ISSUED + age) is None
+
+
+def test_a_forged_token_is_rejected_even_when_young():
+    token = issue_token(uuid.uuid4(), "another-secret", issued_at=ISSUED)
+
+    assert verify_token(token, SECRET, max_age_seconds=MAX_AGE, now=ISSUED) is None
+
+
+def test_an_expired_token_gets_a_401_on_a_tenant_route(client, challenge, tenants):
+    visitor_id = verify_token(new_token(client), SECRET)
+    old = issue_token(visitor_id, SECRET, issued_at=int(datetime.now(UTC).timestamp()) - MAX_AGE)
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {old}"}
+    )
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_a_recent_token_of_the_same_visitor_still_works(client, challenge, tenants):
+    visitor_id = verify_token(new_token(client), SECRET)
+    recent = issue_token(visitor_id, SECRET, issued_at=int(datetime.now(UTC).timestamp()) - 3600)
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {recent}"}
+    )
+
+    assert response.status_code == 200
+
+
+def test_the_ttl_comes_from_settings(client, challenge, tenants, db):
+    main.app.dependency_overrides[get_settings] = lambda: Settings(
+        database_url=db.app,
+        session_secret=SECRET,
+        turnstile_secret=TURNSTILE_TEST_SECRET,
+        visitor_token_ttl_hours=1,
+    )
+    visitor_id = verify_token(new_token(client), SECRET)
+    two_hours_old = issue_token(
+        visitor_id, SECRET, issued_at=int(datetime.now(UTC).timestamp()) - 7200
+    )
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}",
+        headers={"Authorization": f"Bearer {two_hours_old}"},
+    )
+
+    assert response.status_code == 401
+
+
+def now_ts():
+    return int(datetime.now(UTC).timestamp())
+
+
+def test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected(client, tenants):
+    # Young, so only the visitor lookup can reject it (the T-012 test now also expires).
+    token = issue_token(uuid.uuid4(), SECRET, issued_at=now_ts())
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 401
+
+
+def test_a_young_forged_token_is_rejected_on_a_tenant_route(client, challenge, tenants):
+    visitor_id = verify_token(new_token(client), SECRET)
+    forged = issue_token(visitor_id, "forged-secret-0123456789abcdef", issued_at=now_ts())
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {forged}"}
+    )
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("hours", [0, -1])
+def test_a_ttl_that_is_not_positive_is_refused(hours):
+    with pytest.raises(ValueError):
+        Settings(
+            database_url="postgresql://x/y",
+            session_secret="s",
+            turnstile_secret="t",
+            visitor_token_ttl_hours=hours,
+        )

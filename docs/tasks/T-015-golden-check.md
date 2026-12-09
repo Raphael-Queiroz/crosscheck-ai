@@ -1,6 +1,6 @@
 # T-015 — Golden-set verification script
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY

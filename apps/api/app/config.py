@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str
     session_secret: str
     turnstile_secret: str
+    visitor_token_ttl_hours: int
 
     @field_validator("session_secret", "turnstile_secret")
     @classmethod
@@ -17,6 +18,13 @@ class Settings(BaseSettings):
         # An empty HMAC key would make visitor tokens trivial to forge.
         if not value.strip():
             raise ValueError("must not be blank")
+        return value
+
+    @field_validator("visitor_token_ttl_hours")
+    @classmethod
+    def positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("must be positive")
         return value
 
 
