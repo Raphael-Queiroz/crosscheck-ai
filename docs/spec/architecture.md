@@ -179,6 +179,8 @@ Every limit is a key. The defaults below are development defaults; production va
 | `JUDGE_SLOTS` | — | Section 7 |
 | `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
 | `RETRIEVAL_MIN_SIMILARITY` | TBD after the first evaluation baseline | Evidence threshold |
+| `RETRIEVAL_CANDIDATES` | 30 | Chunks taken from each of the full-text and vector lists before fusion (D-023) |
+| `RETRIEVAL_RRF_K` | 60 | Constant of reciprocal-rank fusion (D-023) |
 | `CHUNK_CHARS`, `CHUNK_OVERLAP` | 1000, 150 | |
 | `MESSAGE_RETENTION_DAYS` | 7 | Showcase conversations |
 | `SESSION_SECRET` | — | Signs visitor tokens |

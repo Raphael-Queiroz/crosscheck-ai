@@ -1,0 +1,56 @@
+# T-023 — Hybrid search
+
+- **Status:** in-progress (spec check)
+- **Milestone:** M2
+- **Critical:** no
+- **Implementer:** AGY
+- **Reviewer:** Claude Code
+- **Branch:** `feat/T-023-hybrid-search`
+- **Rework rounds:** 0
+
+## Spec (writer)
+
+**Goal.** A function searches one tenant's chunks with Postgres full-text search and vector similarity, fuses the two lists by reciprocal rank, and reports the best vector similarity, with a check that says when the evidence is too weak to call the answer model.
+
+**Requirements covered.**
+- `R-RET-01`
+- `R-RET-02` (the mechanism: a chunk with no shared word is found by its vector; the measurement with the real embedding model on the golden sets' `cross_language` items is T-028 and T-029)
+- `R-RET-03` (the check itself; the threshold value is set in T-029, and the route that skips the answer model is T-026)
+
+**Read first.**
+- `docs/decisions.md` D-023 (configuration, fusion, similarity, filters) and `docs/spec/architecture.md` section 5 step 2 and 3, section 9 (`RETRIEVAL_TOP_K`, `RETRIEVAL_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_SIMILARITY`).
+- `apps/api/app/migrations/0001_initial.sql` (table `chunk`), `apps/api/app/migrate.py` (how files in `migrations/` are applied), `apps/api/app/tenancy.py` (`set_tenant`), `apps/api/app/config.py`.
+
+**What to build.**
+
+1. Migration `apps/api/app/migrations/0003_search.sql`: replace `chunk.tsv` with a stored generated column `tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED`, and create a GIN index on it. No vector index (D-023). Nothing else changes in the schema; `ingest.py` keeps not writing `tsv`.
+2. Module `apps/api/app/search.py`:
+   - `Hit`: frozen dataclass with `chunk_id`, `document_id`, `title`, `revision`, `page`, `ordinal`, `text`, `similarity` (cosine similarity of that chunk to the question vector, set for every hit, also one found only by keyword) and `score` (its fused score).
+   - `SearchResult`: frozen dataclass with `hits: list[Hit]` and `best_similarity: float | None` (the highest cosine similarity among the tenant's searchable chunks, `None` when there is none).
+   - `search(connection, tenant_id, *, query, query_vector, embedding_model, top_k, candidates, rrf_k) -> SearchResult`. `connection` is an `app`-role connection not in autocommit; `search` calls `set_tenant` itself and also filters on `tenant_id` in SQL. It considers only chunks of documents with `status = 'ready'`. The full-text list: chunks whose `tsv` matches `websearch_to_tsquery('simple', query)`, ordered by `ts_rank_cd` (a query with no words gives an empty list, never an error). The vector list: chunks with `embedding_model = embedding_model` and a non-null embedding, ordered by cosine distance. Each list keeps its first `candidates`; a chunk's score is the sum over the lists it appears in of `1 / (rrf_k + rank)`, ranks counted from 1; hits are ordered by score (ties: higher similarity first, then `chunk_id`) and cut to `top_k`. Read-only: no write.
+   - `lacks_evidence(result, min_similarity) -> bool`: `True` when `best_similarity` is `None` or strictly below `min_similarity`.
+3. `Settings` (`apps/api/app/config.py`): `retrieval_top_k = 8`, `retrieval_candidates = 30`, `retrieval_rrf_k = 60`, each a positive integer. Add the three keys to `.env.example` with a comment and no value. `RETRIEVAL_MIN_SIMILARITY` is not added in this task (its value is unknown until T-029).
+
+Every number comes from the arguments or `Settings`; nothing is hard-coded in `search.py`. Implementer tests that touch the database use the test Postgres (the `db` fixture), not a fake database.
+
+**Acceptance tests.** Committed on the branch by the writer before implementation: `apps/api/tests/test_search.py` (Postgres, except the last three).
+- `test_a_keyword_only_match_is_returned`, `test_a_meaning_only_match_is_returned`, `test_a_chunk_found_by_both_searches_ranks_first_with_the_fused_score`, `test_results_are_capped_at_top_k_and_ordered_by_score`, `test_a_hit_carries_its_document_page_text_and_similarity` — `R-RET-01`, `R-RET-02` mechanism.
+- `test_search_never_leaves_the_tenant`, `test_vector_search_ignores_chunks_of_another_embedding_model`, `test_only_ready_documents_are_searched`, `test_a_query_without_words_falls_back_to_vector_search`, `test_full_text_vector_is_filled_from_the_chunk_text` — filters, migration.
+- `test_an_empty_tenant_has_no_evidence`, `test_an_off_topic_question_lacks_evidence`, `test_evidence_is_lacking_only_below_the_threshold` — `R-RET-03`.
+- `test_retrieval_settings_have_their_defaults`, `test_retrieval_settings_must_be_positive` — configuration.
+
+**Verification.** From `apps/api`, with `docker compose up -d db`:
+- `uv run --env-file ../../.env pytest` — every test passes (also `test_schema.py`, `test_isolation.py`, `test_ingest.py` after the migration).
+- `uv run ruff check .` and `uv run ruff format --check .` — clean.
+If headless mode cannot reach Postgres, say so in the Handoff with the non-database results; the reviewer runs the database tests.
+
+**Out of scope.**
+- Embedding the question and calling `search` from a route, and refusing without the answer model: T-026.
+- The value of `RETRIEVAL_MIN_SIMILARITY` and any tuning of search (owner rule: no tuning before the first baseline table): T-029.
+- Any change to `apps/api/app/ingest.py`. Any provider call.
+
+## Spec check (implementer, before any code)
+
+## Handoff (implementer)
+
+## Review (reviewer)
