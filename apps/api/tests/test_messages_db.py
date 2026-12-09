@@ -201,7 +201,13 @@ def api(db, world):
         embed_paid_price_in=0.15,
     )
 
-    def make(replies=(), vector=None, threshold=None, question_max_chars=500):
+    def make(
+        replies=(),
+        vector=None,
+        threshold=None,
+        question_max_chars=500,
+        raise_server_exceptions=True,
+    ):
         layer = ScriptedLayer(provider_settings, vector or world["near"], replies)
         settings = Settings(
             database_url=db.app,
@@ -216,7 +222,7 @@ def api(db, world):
         )
         main.app.dependency_overrides[get_settings] = lambda: settings
         main.app.dependency_overrides[main.get_providers] = lambda: layer
-        return TestClient(main.app), layer
+        return TestClient(main.app, raise_server_exceptions=raise_server_exceptions), layer
 
     yield make
     main.app.dependency_overrides.clear()
@@ -478,3 +484,59 @@ def test_provider_warnings_inherit_tenant_scope_and_do_not_leak_after_request(ap
     assert all(line["tenant_id"] == str(world["aviation_id"]) for line in in_request)
     assert len(after_request) == 1
     assert "tenant_id" not in after_request[0]
+
+
+def test_a_failing_commit_does_not_return_200_and_stores_nothing(api, world, db, monkeypatch):
+    stmt = ("Entry needs work description.", "description of work performed")
+    armed = False
+    commit_attempts = 0
+
+    class FailingCommitConnection(psycopg.Connection):
+        def commit(self) -> None:
+            nonlocal commit_attempts
+            if armed:
+                commit_attempts += 1
+                raise psycopg.OperationalError("simulated commit failure")
+            super().commit()
+
+    def arm_commit_failure(messages):
+        nonlocal armed
+        armed = True
+        return make_reply("en", stmt)(messages)
+
+    with psycopg.connect(db.admin) as connection:
+        before_conversations = connection.execute("SELECT count(*) FROM conversation").fetchone()[0]
+        before_messages = connection.execute("SELECT count(*) FROM message").fetchone()[0]
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    handler.addFilter(lambda record: record.name == "app.main")
+    root = logging.getLogger()
+    root.addHandler(handler)
+    previous = root.level
+    root.setLevel(logging.INFO)
+    try:
+        client, _ = api(replies=[arm_commit_failure], raise_server_exceptions=False)
+        with monkeypatch.context() as mp:
+            mp.setattr(main.psycopg, "connect", FailingCommitConnection.connect)
+            response = client.post(
+                f"/v1/assistants/{world['aviation']}/messages",
+                json={"question": "What goes in the maintenance record?"},
+                headers={"Authorization": f"Bearer {world['token']}"},
+            )
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous)
+
+    assert commit_attempts == 1
+    assert response.status_code == 500
+    assert not any(
+        "question handled" in json.loads(line)["message"] for line in stream.getvalue().splitlines()
+    )
+    with psycopg.connect(db.admin) as connection:
+        assert (
+            connection.execute("SELECT count(*) FROM conversation").fetchone()[0]
+            == before_conversations
+        )
+        assert connection.execute("SELECT count(*) FROM message").fetchone()[0] == before_messages

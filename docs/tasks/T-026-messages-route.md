@@ -1,6 +1,6 @@
 # T-026 — Messages route, logging and usage
 
-- **Status:** changes-requested
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -148,13 +148,65 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
   ```
 
 **Deviations from the spec.**
-None.
+- Minor 4 from Review round 1: on a `RETRIEVAL_MIN_SIMILARITY` refusal, `message.retrieved` stores the retrieved hits (matching `related`, useful for T-028), whereas D-025 point 5 describes `retrieved` as "each chunk sent". Left as-is pending writer confirmation.
 
 **Notes.**
-- **Stale T-023 implementer test (`apps/api/tests/test_search_unit.py:167`):** `test_env_example_lists_retrieval_keys_without_values_and_omits_min_similarity` fails with `AssertionError: assert 'RETRIEVAL_MIN_SIMILARITY' not in entries` because T-026 adds `RETRIEVAL_MIN_SIMILARITY` to `Settings` and `.env.example` (spec item 1; also required by `tests/test_env_example.py`). Headless permissions deny writes to `apps/api/tests/test_search_unit.py`, so it could not be updated here; remove line 167 (and rename the test) before running full `pytest` / CI.
+- **Stale T-023 implementer test (`apps/api/tests/test_search_unit.py:167`):** `test_env_example_lists_retrieval_keys_without_values_and_omits_min_similarity` fails with `AssertionError: assert 'RETRIEVAL_MIN_SIMILARITY' not in entries` because T-026 adds `RETRIEVAL_MIN_SIMILARITY` to `Settings` and `.env.example` (spec item 1; also required by `tests/test_env_example.py`). Headless permissions deny writes to `apps/api/tests/test_search_unit.py`, so it could not be updated here; remove line 167 (and rename the test) before running full `pytest` / CI. *(Fixed by writer in `b63076c`.)*
 - Headless sandbox mode cannot read `.env` (`os error 5`) or run Docker/Postgres (`docker compose config --quiet` also failed under sandbox permissions), so `uv run --env-file ../../.env pytest` (including `tests/test_messages.py`, `tests/test_messages_db.py`, `tests/test_visitors.py`, `tests/test_isolation.py`, `tests/test_search.py`, `tests/test_ingest.py`, `tests/test_schema.py`) and `docker compose config --quiet` are left for the reviewer to verify.
 - `tests/test_transport_user_agent.py` fails inside the headless sandbox because the sandbox proxy rejects direct `127.0.0.1` HTTP requests (`Direct IP access is not allowed`); unrelated to T-026.
 - No acceptance tests (`tests/test_messages.py`, `tests/test_messages_unit.py`), `answer.py`, `verify.py`, `search.py`, `providers.py`, `Ingestor`, `docker-compose.prod.yml`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-026-messages-route` for the orchestrator to commit.
+
+**Rework round 1 (major finding 1).**
+- `apps/api/app/main.py` — calls `connection.commit()` inside `create_message` immediately after inserting the conversation and both messages, before logging `"question handled ..."` and before building/returning `MessageResponse`. Because FastAPI runs `scope="request"` `yield`-dependency exits after sending the HTTP response, committing inside the route guarantees the exchange is persisted before any `200` is sent, prevents immediate follow-up `404` races, and ensures a commit failure returns `500` (rolling back via `tenant_connection.__exit__` without logging `"question handled"`). On a successful commit, psycopg's subsequent `Connection.__exit__` sees `transaction_status == IDLE` (no-op) and closes the connection.
+- `apps/api/tests/test_messages_db.py` — adds optional `raise_server_exceptions: bool = True` to the `api` fixture helper and adds `test_a_failing_commit_does_not_return_200_and_stores_nothing` (using the real Postgres `db` fixture and a `psycopg.Connection` subclass whose `commit()` raises `psycopg.OperationalError` once armed right before persistence, with no fake database or SQL matching). Asserts `commit_attempts == 1`, `response.status_code == 500` (not `200`), no `"question handled"` log emitted, and unchanged `conversation` and `message` row counts in Postgres.
+- Minors 2, 3 and 4 from Review round 1 are left untouched per reviewer notes (writer follow-ups / D-025 clarifications).
+
+**Verification output (rework round 1).**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  50 files already formatted
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_messages.py tests/test_messages_db.py --collect-only` (exit 0):
+  ```
+  ========================= 36 tests collected in 0.68s =========================
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_messages_unit.py tests/test_messages_extra_unit.py tests/test_answer.py tests/test_answer_unit.py tests/test_verify.py tests/test_verify_unit.py tests/test_search_unit.py tests/test_search.py::test_evidence_is_lacking_only_below_the_threshold tests/test_search.py::test_retrieval_settings_have_their_defaults tests/test_search.py::test_retrieval_settings_must_be_positive tests/test_env_example.py tests/test_health.py tests/test_migrate.py tests/test_chunking.py tests/test_chunking_unit.py tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_ingest_unit.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role` (exit 0):
+  ```
+  tests\test_messages_unit.py ..................................           [  6%]
+  tests\test_messages_extra_unit.py .....................................  [ 13%]
+  tests\test_answer.py ....................................                [ 20%]
+  tests\test_answer_unit.py .............................                  [ 26%]
+  tests\test_verify.py ..............................                      [ 31%]
+  tests\test_verify_unit.py .....                                          [ 32%]
+  tests\test_search_unit.py .............................................. [ 41%]
+  .......                                                                  [ 42%]
+  tests\test_search.py .......                                             [ 44%]
+  tests\test_env_example.py .                                              [ 44%]
+  tests\test_health.py ..                                                  [ 44%]
+  tests\test_migrate.py ......................                             [ 48%]
+  tests\test_chunking.py .....................                             [ 52%]
+  tests\test_chunking_unit.py ............................................ [ 61%]
+  ......                                                                   [ 62%]
+  tests\test_golden_check.py .....................................         [ 69%]
+  tests\test_golden_check_unit.py ...............................          [ 75%]
+  tests\test_ingest_unit.py .................................              [ 81%]
+  tests\test_providers.py ...........................................      [ 90%]
+  tests\test_providers_unit.py ........................................... [ 98%]
+  ...                                                                      [ 98%]
+  tests\test_providers_db.py .                                             [ 99%]
+  tests\test_isolation.py .....                                            [100%]
+
+  ======================= 523 passed, 1 warning in 3.82s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env pytest tests/test_messages_db.py -v` (exit 1 in headless sandbox):
+  ```
+  error: Failed to read environment file `../../.env`: Acesso negado. (os error 5)
+  ```
+  Database tests (including the new `test_a_failing_commit_does_not_return_200_and_stores_nothing`) and `docker compose config --quiet` cannot run inside the headless sandbox and are left for the reviewer to verify with Postgres up.
 
 ## Review (reviewer)
 

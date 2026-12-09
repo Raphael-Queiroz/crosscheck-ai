@@ -364,6 +364,8 @@ def create_message(
                 latency_ms,
             ),
         )
+        # Commit before returning: FastAPI runs yield-dependency exits after sending the response.
+        connection.commit()
 
         logger.info(
             "question handled outcome=%s latency_ms=%d slot=%s tokens_in=%s "
