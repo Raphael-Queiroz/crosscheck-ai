@@ -1,6 +1,6 @@
 # T-020 — PDF text extraction and page-bound chunking
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
