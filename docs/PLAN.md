@@ -57,7 +57,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | approved | 0 |
-| T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | in-progress | 0 |
+| T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | ready-for-review | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.

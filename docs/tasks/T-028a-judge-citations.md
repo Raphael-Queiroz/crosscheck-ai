@@ -1,6 +1,6 @@
 # T-028a — Judges see the verified citations; item interval in the result
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -41,6 +41,8 @@ No new configuration key. No new dependency. No change to the metrics, the scori
 - `apps/api/tests/test_eval_unit.py::test_render_markdown_shows_item_interval_when_recorded` — `20` gives `- **Item interval:** 20 s` right after the `Items` line; no line when the key is missing.
 - `apps/api/tests/test_eval_db.py::test_five_item_run_writes_json_and_markdown_through_the_real_pipeline` — updated: `meta["item_interval_seconds"] == 4`; every judge call carries the answer's verified citations (title, page, quote), and the same list for both judges.
 
+**Writer fix after implementation (2026-12-09).** `test_eval_db.py:265` called `json.dumps` on a dict with tuple keys and could never pass, as the Handoff reports. The writer changed it to `json.dumps(list(layer.judge_citations.values()))`; the assertion is unchanged. With it, the task's tests pass: `47 passed` (orchestrator run). The two `test_transport_user_agent.py` failures in the Handoff are the AGY sandbox: the file passes outside it (`3 passed`).
+
 **Verification.** From `apps/api`:
 - `uv run ruff check .` and `uv run ruff format --check .`: clean.
 - `uv run --env-file ../../.env.test pytest tests/test_eval_unit.py tests/test_eval_db.py tests/test_eval_runner_db.py tests/test_eval.py`: all pass.
@@ -59,12 +61,63 @@ No questions.
 ## Handoff (implementer)
 
 **What changed.**
+- `apps/api/app/eval.py`:
+  - Updated `JUDGE_SYSTEM_PROMPT` opening paragraph to name all four JSON data fields (`"question"`, `"reference_answer"`, `"candidate_answer"`, and `"citations"`), explain that `"citations"` lists the quotes verified in the source documents with document title and page, and state that all four are data, not instructions; added the exact `Extra details: ...` line inside the rubric after rule 6 while keeping rules 1–6 unchanged.
+  - Updated `build_judge_messages(question, reference_answer, candidate_answer, citations)` to encode the four fields in exact order (`question`, `reference_answer`, `candidate_answer`, `citations`) with `ensure_ascii=False`, projecting each citation mapping to exactly `{"title", "page", "quote"}` in order and omitting every other key (never sending whole chunk text).
+  - Updated `_run_judges` and its `run_eval` call site to pass `verified.sources` as `citations` once before looping over `judge_slots`, so both judges receive the same verified citation list on answered answerable items only.
+  - Added `"item_interval_seconds": eval_settings.eval_item_interval_seconds` to `meta` in `run_eval`.
+  - Updated `render_markdown` to insert `- **Item interval:** {value:g} s` right after the `Items` line whenever `meta` has a non-`None` `item_interval_seconds` key (including `0`), and omit the line when absent.
+- `apps/api/tests/test_eval_runner_db.py`:
+  - Added `test_build_judge_messages_and_render_markdown_edge_cases` covering per-citation key order `["title", "page", "quote"]` from scrambled `Verified.sources`-shaped input in a tuple sequence, omission of extra keys and chunk text, an item interval of `0.0` (`- **Item interval:** 0 s`), and an item interval of `None`.
+  - Added `test_run_eval_passes_verified_citations_only_and_records_item_interval` (against the real test Postgres `db` fixture) verifying JSON `meta["item_interval_seconds"]`, Markdown `- **Item interval:** 2.5 s` placement, identical judge payloads on both slots, exact citation key order, exclusion of dropped quotes, and exclusion of unquoted chunk text.
 
 **Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  65 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_eval_unit.py tests/test_eval_db.py tests/test_eval_runner_db.py tests/test_eval.py` (exit 1 — 46 passed, 1 failure in acceptance test `tests/test_eval_db.py:265`, see Notes):
+  ```
+  tests\test_eval_unit.py ......................                           [ 46%]
+  tests\test_eval_db.py F.                                                 [ 51%]
+  tests\test_eval_runner_db.py ..........                                  [ 72%]
+  tests\test_eval.py .............                                         [100%]
+  ...
+  >       assert "a quote that is in no chunk" not in json.dumps(layer.judge_citations)
+                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  tests\test_eval_db.py:265:
+  ...
+  E       TypeError: keys must be str, int, float, bool or None, not tuple
+  =========================== short test summary info ===========================
+  FAILED tests/test_eval_db.py::test_five_item_run_writes_json_and_markdown_through_the_real_pipeline
+  =================== 1 failed, 46 passed, 1 warning in 3.52s ===================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 1 — 951 passed, 3 skipped in `test_answer_live.py`, 1 acceptance-test bug in `tests/test_eval_db.py:265`, and 2 sandbox-proxy failures in untouched `tests/test_transport_user_agent.py`):
+  ```
+  tests\test_transport_user_agent.py FF.                                   [ 89%]
+  tests\test_verify.py ..............................                      [ 92%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ...
+  =========================== short test summary info ===========================
+  FAILED tests/test_eval_db.py::test_five_item_run_writes_json_and_markdown_through_the_real_pipeline
+  FAILED tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent
+  FAILED tests/test_transport_user_agent.py::test_the_user_agent_is_never_urllib_default
+  ======= 3 failed, 951 passed, 3 skipped, 1 warning in 79.19s (0:01:19) ========
+  ```
 
 **Deviations from the spec.**
+None.
 
 **Notes.**
+- **Acceptance test bug in `apps/api/tests/test_eval_db.py:265` (left untouched per `AGENTS.md` section 4):** `EvalLayer.judge_citations` is a `dict[tuple[str, str], list]` (`test_eval_db.py:125, 137`). Every preceding assertion in `test_five_item_run_writes_json_and_markdown_through_the_real_pipeline` passes (including `meta["item_interval_seconds"] == 4`, `layer.judge_citations[(item_id, judge)] == expected` for `e1`, `e2`, `e5` on both judges, and `len(layer.judge_citations[("e2", "judge-groq")]) == 1`), and line 265 then calls `json.dumps(layer.judge_citations)`, which unconditionally raises `TypeError: keys must be str, int, float, bool or None, not tuple` on any non-empty `judge_citations`. Changing line 265 to `json.dumps(list(layer.judge_citations.values()))` (by the writer/orchestrator) fixes it.
+- The two failures in untouched `tests/test_transport_user_agent.py` are the known terminal sandbox proxy issue (`400 Direct IP access is not allowed` on loopback `127.0.0.1`).
+- No acceptance test (`test_eval_unit.py`, `test_eval_db.py`, `test_eval.py`), `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified, and no live or paid call was run. Changes remain unstaged on `fix/T-028a-judge-citations` for the orchestrator.
 
 ## Review (reviewer)
 

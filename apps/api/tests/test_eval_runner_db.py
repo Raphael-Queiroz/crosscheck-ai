@@ -13,7 +13,15 @@ import pytest
 
 from app import eval as eval_mod
 from app.config import Settings
-from app.eval import EvalError, EvalSettings, main, run_eval
+from app.eval import (
+    EvalError,
+    EvalSettings,
+    build_judge_messages,
+    main,
+    render_markdown,
+    run_eval,
+    summarize,
+)
 from app.logs import JsonFormatter
 from app.providers import (
     EmbedResult,
@@ -773,3 +781,95 @@ def test_main_end_to_end_against_postgres(db, tmp_path, monkeypatch, capsys):
         with psycopg.connect(db.admin) as connection:
             connection.execute("DELETE FROM usage_counter WHERE scope = 'paid_usd_micro'")
             connection.execute("DELETE FROM tenant WHERE id = %s", (tenant_id,))
+
+
+def test_build_judge_messages_and_render_markdown_edge_cases():
+    verified_source = {
+        "n": 1,
+        "document_id": "doc-1",
+        "quote": "Keep for 1 year.",
+        "page": 5,
+        "title": TITLE,
+        "revision": "D",
+        "url": "/v1/documents/doc-1/file#page=5",
+        "text": "WHOLE CHUNK TEXT",
+    }
+    messages = build_judge_messages("Q?", "Ref.", "Ans.", (verified_source,))
+    raw_user = messages[1]["content"]
+    parsed = json.loads(raw_user)
+    assert list(parsed) == ["question", "reference_answer", "candidate_answer", "citations"]
+    assert len(parsed["citations"]) == 1
+    assert list(parsed["citations"][0]) == ["title", "page", "quote"]
+    assert parsed["citations"][0] == {"title": TITLE, "page": 5, "quote": "Keep for 1 year."}
+    for forbidden in ("WHOLE CHUNK TEXT", "document_id", "/v1/documents", "revision"):
+        assert forbidden not in raw_user
+
+    summary = summarize([], short_quote_chars=20)
+    meta = {
+        "tenant": "aviation",
+        "date": "2026-12-10",
+        "answer_models": [],
+        "embedding_model": MODEL,
+        "golden_version": "abcdef012345",
+        "items": 0,
+        "limit": None,
+        "item_interval_seconds": 0.0,
+    }
+    lines = render_markdown(meta, summary).splitlines()
+    assert lines[lines.index("- **Items:** 0") + 1] == "- **Item interval:** 0 s"
+
+    meta["item_interval_seconds"] = None
+    assert "Item interval" not in render_markdown(meta, summary)
+
+
+def test_run_eval_passes_verified_citations_only_and_records_item_interval(
+    db, eval_tenant, tmp_path
+):
+    _, public_key = eval_tenant()
+    golden_path = _write_golden(tmp_path / "golden.jsonl", [GOLDEN[0]])
+    layer = ScriptedEvalLayer(
+        _provider_settings(db),
+        vec(db.embed_dim, (0, 1.0)),
+        answers=[
+            make_reply(
+                "en",
+                ("Make an entry after the work.", "make an entry in the maintenance"),
+                ("Unverified extra claim.", "invented quote not in chunk"),
+            )
+        ],
+        judges=[verdict(True), verdict(True)],
+    )
+
+    json_path, md_path = run_eval(
+        golden_path,
+        tenant="aviation",
+        public_key=public_key,
+        titles={"ac-43-9d": TITLE},
+        settings=_settings(db),
+        providers=layer,
+        eval_settings=_eval_settings(interval=2.5),
+        out_dir=tmp_path / "results",
+        today=date(2026, 12, 10),
+        sleep=lambda _: None,
+    )
+
+    report = json.loads(json_path.read_text(encoding="utf-8"))
+    assert report["meta"]["item_interval_seconds"] == 2.5
+    md_lines = md_path.read_text(encoding="utf-8").splitlines()
+    assert md_lines[md_lines.index("- **Items:** 1") + 1] == "- **Item interval:** 2.5 s"
+
+    assert len(layer.judge_calls) == 2
+    assert layer.judge_calls[0]["messages"] == layer.judge_calls[1]["messages"]
+    raw_user = layer.judge_calls[0]["messages"][1]["content"]
+    payload = json.loads(raw_user)
+    assert list(payload) == ["question", "reference_answer", "candidate_answer", "citations"]
+    assert len(payload["citations"]) == 1
+    assert list(payload["citations"][0]) == ["title", "page", "quote"]
+    assert payload["citations"][0] == {
+        "title": TITLE,
+        "page": 4,
+        "quote": "make an entry in the maintenance",
+    }
+    assert "invented quote not in chunk" not in raw_user
+    # Rest of RECORD_TEXT (whole chunk text) is never sent to the judge.
+    assert "date of completion" not in raw_user
