@@ -107,3 +107,17 @@ OK https://embed.example/v1/embeddings -> User-Agent=crosscheck/0.1.0
 **Findings.** None.
 
 **Verdict.** approved
+
+## Live check after the fix (orchestrator, 2026-12-09)
+
+T-024 live test on commit `e48d6a0` plus review, free slots only, US$ 0 (`CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py -v`):
+
+```
+test_injection_in_chunk_does_not_override_rules[free-gemini] PASSED
+test_injection_in_chunk_does_not_override_rules[free-groq] PASSED
+test_cross_language_question_uses_question_language[free-gemini] PASSED
+test_cross_language_question_uses_question_language[free-groq] PASSED
+4 passed in 4.78s
+```
+
+`free-groq` answers again (before the fix: `error`, HTTP 403 on every call). The cross-language case did not fail on either slot in this run, so there is no failed answer to keep (owner rule: keep it here if it fails).
