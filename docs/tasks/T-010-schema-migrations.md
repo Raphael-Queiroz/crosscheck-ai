@@ -1,12 +1,12 @@
 # T-010 — Schema, migrations and database roles
 
-- **Status:** in-progress (implementation)
+- **Status:** changes-requested (rework round 1: add the unit tests in the Review finding, then update the Handoff)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
 - **Reviewer:** Claude Code
 - **Branch:** `feat/T-010-schema-migrations`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 
 ## Spec (writer)
 
@@ -131,3 +131,31 @@ Answered in the Spec section by the writer (What to build, item 2, "Types and nu
 - Unstaged changes are left in the working tree on `feat/T-010-schema-migrations` for the orchestrator to commit and review.
 
 ## Review (reviewer)
+
+Round 1, on commit `d75ad70`.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-TEN-01` (first half) | pass | `0001_initial.sql:25,46,60,69` (`tenant_id uuid NOT NULL REFERENCES tenant(id)`); composite keys `:41,55,64,94`; `test_tenant_scoped_tables_have_a_not_null_tenant_id_referencing_tenant`, `test_chunk_cannot_point_…`, `test_message_cannot_point_…` pass |
+| `R-TEN-02` (first half) | pass | `migrate.py:55-63` (`app` LOGIN NOBYPASSRLS, not in `owner`); `test_app_role_does_not_own_tables_and_cannot_bypass_rls` passes; `docker-compose.yml` `api` connects as `app` and `/health` answers ok |
+| Architecture §4 roles | pass | `owner` NOLOGIN, `maintenance` BYPASSRLS; tests pass |
+| `EMBED_DIM` from configuration | pass | `0001_initial.sql:52` placeholder, `migrate.py:26-29`; `test_embedding_dimension_comes_from_configuration` passes |
+
+**Commands run by the reviewer.** Against a throwaway `pgvector/pgvector:0.8.7-pg18` on port 55432:
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 10 files already formatted
+apps/api> uv run pytest -q             -> 16 passed in 0.87s
+apps/api> uv run python -m app.migrate -> 0001_initial.sql   (second run: No new migrations.)
+EMBED_DIM=abc                          -> EMBED_DIM must be a positive integer, exit 1
+wrong admin password                   -> Migration failed: OperationalError: … password authentication failed for user "postgres", exit 1 (no password printed)
+docker compose -p t010 --env-file <throwaway> up --build -d api
+  migrate-1 | 0001_initial.sql
+  curl localhost:8000/health -> {"status":"ok","database":"ok"}
+```
+
+**Findings.**
+- `major` — No unit tests for the branches `migrate.py` adds outside the acceptance tests: `main()` with missing keys, with an invalid `EMBED_DIM`, and the redaction of the admin URL and passwords in the failure message (`migrate.py:144-205`); `render_migration` validation (`:20-29`). `AGENTS.md` section 4 requires them. Cause: the orchestrator's sandbox denied writes to `apps/api/tests/` (Handoff, Notes), not the implementer. Rework: add `apps/api/tests/test_migrate.py` covering those branches without a database (call `main(env={...})` with a mapping; for redaction, monkeypatch `app.migrate.migrate` to raise an error whose text contains the URL and passwords, and assert none of them reach stderr). Do not change the existing test files.
+- `minor` — `_secrets_to_redact` also redacts the URL-decoded password; fine, just more than needed.
+
+**Verdict.** changes-requested
