@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Self
 
 from pydantic import Field, field_validator, model_validator
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
         default=None, ge=-1.0, le=1.0, allow_inf_nan=False
     )
     question_max_chars: int = 500
+    data_dir: Path = Path("/data")
 
     @field_validator("retrieval_min_similarity", mode="before")
     @classmethod
@@ -29,6 +31,14 @@ class Settings(BaseSettings):
             raise ValueError("must be a number")
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("data_dir", mode="before")
+    @classmethod
+    def data_dir_not_blank(cls, value: object) -> object:
+        # A blank value or Path("") would silently mean the working directory.
+        if isinstance(value, str | Path) and str(value).strip() in ("", "."):
+            raise ValueError("must not be blank")
         return value
 
     @field_validator("session_secret", "turnstile_secret")

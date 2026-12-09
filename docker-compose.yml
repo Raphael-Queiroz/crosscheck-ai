@@ -34,6 +34,7 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:?set TURNSTILE_SECRET in .env}
       VISITOR_TOKEN_TTL_HOURS: ${VISITOR_TOKEN_TTL_HOURS:?set VISITOR_TOKEN_TTL_HOURS in .env}
+      DATA_DIR: /data
       LLM_SLOTS: ${LLM_SLOTS:?set LLM_SLOTS in .env}
       LLM_PIN_SLOT: ${LLM_PIN_SLOT:-}
       LLM_SLOT_COOLDOWN_SECONDS: ${LLM_SLOT_COOLDOWN_SECONDS:?set LLM_SLOT_COOLDOWN_SECONDS in .env}
@@ -65,6 +66,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    volumes:
+      # Tenant files, written by the seed and the worker; the API only reads them (D-026).
+      - files-data:/data:ro
 
   web:
     build: ./apps/web
@@ -77,3 +81,4 @@ services:
 
 volumes:
   db-data:
+  files-data:

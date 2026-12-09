@@ -22,7 +22,7 @@ Crosscheck is a multi-tenant platform of customer-service assistants that can be
 | R-TEN-01 | Every row of tenant data carries `tenant_id`, and Postgres row-level security with `FORCE` restricts every read and write to the current tenant. | Test: with tenant A set, selects on every tenant table return no row of tenant B; inserts with B's id are rejected. |
 | R-TEN-02 | The application connects with a role that does not own the tables. With no tenant set, no tenant row is visible. | Test: a query with no tenant context returns zero rows. |
 | R-TEN-03 | A free-trial session is a temporary tenant (`kind = sandbox`) with an expiry time. It uses the same isolation as a showcase tenant. | Test: sandbox X cannot read sandbox Y or a showcase tenant, through SQL, through the API, or through the file URL. |
-| R-TEN-04 | Files are stored under a directory named by tenant id, and a file is served only to a request scoped to its tenant. | Test: requesting tenant B's file with tenant A's key returns 404. |
+| R-TEN-04 | Files are stored under a directory named by tenant id, and a file is served only through a link signed for its tenant and document (D-026). | Test: a link signed for tenant A, pointing at a document of tenant B, returns 404; so do an expired link, a link whose signature was altered, and a validly signed link of a sandbox whose `expires_at` has passed. |
 | R-TEN-05 | No route uses the maintenance role. Only the background worker and the seed command do. | Review check plus a test that the API process has no maintenance credentials in its request path. |
 | R-TEN-06 | The isolation tests run in CI and fail if a policy is removed. | CI job `API` includes them; dropping a policy locally makes them fail. |
 

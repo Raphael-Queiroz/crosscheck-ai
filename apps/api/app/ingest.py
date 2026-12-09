@@ -19,6 +19,7 @@ import psycopg
 from pydantic import ValidationError
 
 from app.chunking import NoTextError, chunk_pages
+from app.files import tenant_file
 from app.pdf import extract_pages
 from app.providers import LimitReached, PgUsageStore, ProviderError, ProviderLayer, ProviderSettings
 from app.tenancy import set_tenant
@@ -203,14 +204,7 @@ class Ingestor:
         return True
 
     def _resolve_document_path(self, tenant_id: uuid.UUID, file_path: str) -> Path:
-        relative = Path(file_path)
-        if relative.is_absolute() or relative.drive or relative.root:
-            raise ValueError(f"document file_path must be relative: {file_path!r}")
-        tenant_dir = (self.data_dir / str(tenant_id)).resolve()
-        resolved = (self.data_dir / relative).resolve()
-        if not resolved.is_relative_to(tenant_dir):
-            raise ValueError(f"document file_path escapes tenant directory: {file_path!r}")
-        return resolved
+        return tenant_file(self.data_dir, tenant_id, file_path)
 
     def _process_document(self, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
         with psycopg.connect(self.app_conninfo) as connection:

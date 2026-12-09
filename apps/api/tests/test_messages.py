@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import re
 import time
 import uuid
 from decimal import Decimal
@@ -301,7 +302,12 @@ def test_an_english_question_gets_a_verified_answer_with_sources_and_usage(api, 
     assert body["outcome"] == "answered"
     assert body["language"] == "en"
     assert body["statements"] == [{"text": RECORD_ANSWER[0], "sources": [1]}]
-    assert body["sources"] == [
+    # D-026 point 4: the url carries a signature before the page fragment.
+    signed = body["sources"][0]["url"]
+    assert re.fullmatch(rf"/v1/documents/{world['handbook']}/file\?t=f1\.[^#]+#page=4", signed)
+    assert [
+        {**source, "url": re.sub(r"\?t=[^#]*", "", source["url"])} for source in body["sources"]
+    ] == [
         {
             "n": 1,
             "document_id": str(world["handbook"]),
@@ -350,7 +356,10 @@ def test_the_exchange_is_stored_with_its_usage(api, world, db):
     assert assistant["language"] == "en"
     assert assistant["text"] == RECORD_ANSWER[0]
     assert assistant["statements"] == body["statements"]
-    assert assistant["sources"] == body["sources"]
+    # D-026 point 4: the response signs each url, the stored message keeps it unsigned.
+    assert assistant["sources"] == [
+        {**source, "url": re.sub(r"\?t=[^#]*", "", source["url"])} for source in body["sources"]
+    ]
     assert assistant["provider_slot"] == "free-gemini"
     assert assistant["model"] == "gemini-3.5-flash-lite"
     assert (assistant["tokens_in"], assistant["tokens_out"]) == (1450, 140)
