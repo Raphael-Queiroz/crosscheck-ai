@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from app.chunking import NoTextError, chunk_pages
 from app.files import tenant_file
+from app.logs import tenant_scope
 from app.pdf import extract_pages
 from app.providers import LimitReached, PgUsageStore, ProviderError, ProviderLayer, ProviderSettings
 from app.tenancy import set_tenant
@@ -183,24 +184,32 @@ class Ingestor:
         if claimed is None:
             return False
         document_id, tenant_id = claimed
-        try:
-            self._process_document(tenant_id, document_id)
-        except NoTextError:
-            self._mark_failed(tenant_id, document_id, "no_text")
-        except LimitReached:
-            self._mark_failed(tenant_id, document_id, "limit_reached")
-        except ProviderError:
-            self._mark_failed(tenant_id, document_id, "embedding_failed")
-        except _FileMissingError:
-            self._mark_failed(tenant_id, document_id, "file_missing")
-        except Exception:
-            logger.exception(
-                "Ingestion failed for document %s (tenant_id=%s)",
-                document_id,
-                tenant_id,
-                extra={"tenant_id": str(tenant_id), "document_id": str(document_id)},
-            )
-            self._mark_failed(tenant_id, document_id, "internal_error")
+        with tenant_scope(tenant_id):
+            try:
+                self._process_document(tenant_id, document_id)
+            except NoTextError:
+                self._mark_failed(tenant_id, document_id, "no_text")
+            except LimitReached:
+                self._mark_failed(tenant_id, document_id, "limit_reached")
+            except ProviderError as exc:
+                logger.warning(
+                    "Embedding failed for document %s (tenant_id=%s): %s",
+                    document_id,
+                    tenant_id,
+                    exc,
+                    extra={"tenant_id": str(tenant_id), "document_id": str(document_id)},
+                )
+                self._mark_failed(tenant_id, document_id, "embedding_failed")
+            except _FileMissingError:
+                self._mark_failed(tenant_id, document_id, "file_missing")
+            except Exception:
+                logger.exception(
+                    "Ingestion failed for document %s (tenant_id=%s)",
+                    document_id,
+                    tenant_id,
+                    extra={"tenant_id": str(tenant_id), "document_id": str(document_id)},
+                )
+                self._mark_failed(tenant_id, document_id, "internal_error")
         return True
 
     def _resolve_document_path(self, tenant_id: uuid.UUID, file_path: str) -> Path:

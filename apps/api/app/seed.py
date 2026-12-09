@@ -30,6 +30,7 @@ from app.chunking import chunk_pages
 from app.config import IndexingSettings
 from app.golden_check import check_golden_file
 from app.ingest import DocumentMeta, Embedder, Ingestor, add_document
+from app.logs import configure_logging
 from app.pdf import extract_pages
 from app.providers import (
     CHARS_PER_TOKEN,
@@ -969,8 +970,39 @@ def run_seed(
                 tenant_tracked.append((doc, doc_ids))
         tracked[tenant.spec.slug] = tenant_tracked
 
+    def _failed_seed_documents() -> list[str]:
+        failed: list[str] = []
+        for tenant in prepared:
+            tenant_id = tenant_ids[tenant.spec.slug]
+            all_ids = [doc_id for _, doc_ids in tracked[tenant.spec.slug] for doc_id in doc_ids]
+            if not all_ids:
+                continue
+            with psycopg.connect(app_url) as connection:
+                set_tenant(connection, tenant_id)
+                rows = connection.execute(
+                    "SELECT id, failure_reason FROM document "
+                    "WHERE tenant_id = %s AND id = ANY(%s) AND status = 'failed'",
+                    (tenant_id, all_ids),
+                ).fetchall()
+            if not rows:
+                continue
+            reason_by_id = dict(rows)
+            for doc, doc_ids in tracked[tenant.spec.slug]:
+                for doc_id in doc_ids:
+                    if doc_id in reason_by_id:
+                        reason = reason_by_id[doc_id]
+                        detail = f"failed: {reason}" if reason else "failed"
+                        failed.append(f"{doc.meta.title} ({doc.slug}, {detail})")
+        return failed
+
     while ingestor.run_once():
-        pass
+        failed_now = _failed_seed_documents()
+        if failed_now:
+            raise SeedError(
+                "Seed ingestion failed: "
+                + ", ".join(failed_now)
+                + ". Rerun with --retry-failed to process it again."
+            )
 
     # Verify every seed document ended in `ready`.
     ready = 0
@@ -1129,6 +1161,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(_format_estimate(estimate))
         return 0
+
+    configure_logging()
 
     app_url = (os.environ.get("DATABASE_URL") or "").strip()
     maintenance_url = (os.environ.get("DATABASE_URL_MAINTENANCE") or "").strip()
