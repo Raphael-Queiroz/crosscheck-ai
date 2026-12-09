@@ -153,4 +153,52 @@
 
 ## Handoff (implementer)
 
+**What changed.**
+- `apps/api/app/verify.py` — adds `dropped_citations: int = 0` to `Verified` and counts every citation that fails chunk-range or quote verification, including when all citations fail and the outcome is `refused_unverified` (spec check 1, answer b); leaves it `0` when verification did not run (`invalid`, `answerable: false`, `refuse_no_evidence`, `limit_reached`, `error`).
+- `apps/api/app/pipeline.py` — extracts steps 2 to 5 of `create_message` (embed, search, evidence threshold check, generate answer, verify) into `answer_question(connection, tenant_id, llm_profile, question, settings, providers) -> PipelineResult` (`verified`, `hits`, `generations`, `embed_cost`, `best_similarity`), persisting nothing, and shares `summarize_usage` with `app/main.py` and `app/eval.py`.
+- `apps/api/app/main.py` — delegates steps 2 to 5 in `create_message` to `answer_question` and imports `summarize_usage as _summarize_usage` from `app.pipeline`, keeping API behavior and `test_messages*.py` unchanged.
+- `apps/api/app/eval.py` — implements `EvalError`, `EvalSettings` (exact count 2, unique slot names, non-empty distinct case-insensitive `http`/`https` `base_url` hostnames, `max_output_tokens` required on both judge slots per spec check 3 answer a; defaults `eval_item_interval_seconds=4` and `eval_short_quote_chars=20`), pure scoring and rendering (`wilson_interval`, `score_item`, `summarize`, `render_markdown`), strict dual-judge contract (`JUDGE_SCHEMA`, `JUDGE_SYSTEM_PROMPT`, `JudgeVerdict`, `build_judge_messages`, `parse_verdict`, calling `providers.generate(messages, JUDGE_SCHEMA, slots=[slot])` so paid judges reserve against `PAID_DAILY_CAP_USD`), `run_eval` (single `app`-role connection via `resolve_tenant` + `set_tenant`, `tenant_scope` logging without question/answer text, atomic `.json` and `.md` output with Writer's answer 2 diagnostics `statements`, `best_similarity`, `retrieved`, `judge_reasons`, `usage` and no `related`, keeping hits on threshold refusals), and `main(argv)` (`python -m app.eval run <tenant> [--limit N]`, reusing `app.seed` loaders and secret redaction, single-line errors on stderr).
+- `.env.example` — adds `JUDGE_SLOTS=`, `EVAL_ITEM_INTERVAL_SECONDS=`, and `EVAL_SHORT_QUOTE_CHARS=` with comments.
+- `AGENTS.md` — adds the paid `python -m app.eval run <tenant> [--limit N]` command row to section 8.
+- `apps/api/tests/test_eval_unit.py` — 20 unit tests covering `EvalSettings` validators/defaults/env parsing, `.env.example` keys, `verify.py` `dropped_citations` branches, `wilson_interval`/`score_item`/`summarize`/`render_markdown` edge cases, `build_judge_messages`/`parse_verdict`, real `seed/` loader resolution, and single-line secret-redacted CLI errors.
+- `apps/api/tests/test_eval_runner_db.py` — 8 Postgres tests using the real `db` fixture covering zero persistence and T-029 diagnostics (without `related`), `--limit` and file replacement, threshold refusals keeping `retrieved` hits, `dropped_citations` on `refused_unverified`, retry aggregation/invalid judge handling/sorted `answer_models`, tenant `llm_profile` + unknown `public_key`, paid judge reservations hitting `PAID_DAILY_CAP_USD` in `usage_counter` via `ProviderLayer` + `PgUsageStore`, and end-to-end `main(["run", "aviation", "--limit", "1"])`.
+
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .; uv run ruff format --check .` (exit 0):
+  ```
+  All checks passed!
+  65 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_eval.py tests/test_eval_db.py tests/test_eval_unit.py tests/test_eval_runner_db.py -v` (exit 0):
+  ```
+  tests/test_eval_runner_db.py::test_run_eval_retry_invalid_judge_and_sorted_answer_models PASSED [ 93%]
+  tests/test_eval_runner_db.py::test_run_eval_respects_tenant_llm_profile_and_rejects_unknown_key PASSED [ 95%]
+  tests/test_eval_runner_db.py::test_paid_judge_counts_toward_paid_daily_cap_in_postgres PASSED [ 97%]
+  tests/test_eval_runner_db.py::test_main_end_to_end_against_postgres PASSED [100%]
+  ======================== 43 passed, 1 warning in 3.55s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 1 — 948 passed, 3 skipped in `test_answer_live.py`, 2 sandbox-proxy failures in untouched `tests/test_transport_user_agent.py`):
+  ```
+  tests\test_transport_user_agent.py FF.                                   [ 89%]
+  tests\test_verify.py ..............................                      [ 92%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ...
+  >       assert response.status == 200
+  E       AssertionError: assert 400 == 200
+  E        +  where 400 = HttpResponse(status=400, headers={'connection': 'close', 'content-length': '32', 'content-type': 'text/plain; charset=utf-8'}, body=b'Direct IP access is not allowed\n').status
+  ...
+  FAILED tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent
+  FAILED tests/test_transport_user_agent.py::test_the_user_agent_is_never_urllib_default
+  ======= 2 failed, 948 passed, 3 skipped, 1 warning in 92.67s (0:01:32) ========
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- The two failures in `tests/test_transport_user_agent.py` are caused by the terminal sandbox's HTTP proxy rejecting `urllib_transport`'s loopback request to `http://127.0.0.1:<port>` with `400 Direct IP access is not allowed`; neither `app/providers.py` nor `tests/test_transport_user_agent.py` was modified. All 43 T-028 tests (acceptance, unit, and Postgres) and all 905 other tests (including `test_messages*.py`, `test_verify*.py`, `test_isolation.py`, and `test_env_example.py`) passed.
+- No acceptance test, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified, and no real evaluation was run. Changes are unstaged on `feat/T-028-eval-runner` for the orchestrator to commit.
+
 ## Review (reviewer)
