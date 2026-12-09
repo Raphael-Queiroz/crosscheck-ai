@@ -55,7 +55,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | done | 1 |
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
-| T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | in-progress | 0 |
+| T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | approved | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
@@ -87,12 +87,16 @@ Open minors from the T-026a review (2026-12-09): (1) no test checks that the exp
 
 Open minors from the T-027 review (2026-12-09), for the next task that touches `app/seed.py`: (1) the clinic PDF builder reads Helvetica widths from the private module `pypdf._codecs.core_font_metrics`; copy the widths or pin one clinic PDF's SHA-256 in a test; (2) `fetch_file` has no download timeout (needs a configuration key; M5 at the latest); (3) a single word wider than the line would run past the right margin without an error (no current source has one). For T-033: the seed's `Ingestor.run_once` loop also processes other tenants' pending documents on the paid key (T-027 reviewer). Still to decide (owner, 2026-12-09): how the API in Docker reads the files the seed writes to `data/` on the host; the API mounts the `files-data` volume at `/data` today, so a seed run from the host is not visible to it.
 
+Open minors from the T-027a review (2026-12-09), for the next task that touches `app/providers.py` or `app/seed.py`: (1) only verbatim echoes of sent texts are scrubbed from provider error messages; a partial echo of a question could reach a log (D-025 point 6); (2) the seed opens one connection per tenant after every `run_once` to check for failures; (3) `has_input` in the paid-slot path is always true when a schema is sent, and the `_Unavailable` docstring does not mention the scrubbed detail.
+
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 
 Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing and evaluations). Each paid run is logged here.
 
 | Date | Task | What | Cost (USD) | Running total |
 |---|---|---|---:|---:|
+| 2026-12-09 | T-027 | Paid seed, failed on all 8 documents (`KeyError: 'index'` after HTTP 200); first batch of each document billed, 47,597 tokens (estimate; the counter refunded it, fixed in T-027a) | 0.0071 | 0.0071 |
+| 2026-12-09 | T-027a | Two diagnostic embedding calls (1 sentence; first 14 chunks of `guia-do-paciente`) | 0.0004 | 0.0075 |
 
 ## M3 — Experience
 

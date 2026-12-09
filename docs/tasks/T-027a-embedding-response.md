@@ -1,6 +1,6 @@
 # T-027a — Embedding answers without `index`, charges after HTTP 200, failure reasons
 
-- **Status:** changes-requested (spec corrected; implementer reworks point 1)
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** yes (touches the paid spending cap)
 - **Implementer:** AGY
@@ -228,3 +228,5 @@ None.
 - **m3 — minor.** In `_attempt`, `has_input = bool(schema) or ...` (`providers.py:597`) is always true when a schema is sent, so the zero-input check always applies on the answer path. The behavior is correct, but the condition reads as if it could be false. The `_Unavailable` docstring (`providers.py:287-288`) does not say that the exception now carries the scrubbed detail text.
 
 **Not checked:** the live test (`test_answer_live.py`), which needs the real free key and is the orchestrator's job; the full suite, which the orchestrator's instructions excluded.
+
+**Re-review after the spec correction (orchestrator, 2026-12-09).** B1 closed: `_parse_embedding_data` counts a missing `index` as 0 and requires a permutation; AGY renamed the mixed case and added positive cases. Task tests 234 passed; ruff clean; live tests `CROSSCHECK_LIVE_TESTS=1 ... pytest tests/test_answer_live.py` 5 passed, including the embedding-order test on both paths (free key, US$ 0). Minors m1 to m3 logged in `docs/PLAN.md`. Verdict: **approved**.
