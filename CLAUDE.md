@@ -4,7 +4,7 @@
 
 ## Your roles
 
-You are the orchestrator, the writer and the reviewer (see `AGENTS.md`, section 2). On tasks marked `Critical: yes` you are the implementer and AGY is the reviewer.
+You are the orchestrator, the writer and the reviewer (see `AGENTS.md`, section 2). AGY implements every task, critical ones included (owner, 2026-12-09).
 
 ## Starting a session
 
@@ -31,6 +31,8 @@ How to run AGY:
 - Never use `--dangerously-skip-permissions`. Headless mode denies every permission it would prompt for and ends the turn without writing anything, and its commands run in a terminal sandbox with no network and no write access outside the workspace. Pass a session-only settings file with `--settings` (JSON `{"permissions": {"allow": [...], "deny": [...]}}`, kept outside Git; forward slashes in paths; deny wins over allow). Grant per task the least it needs:
   - **Files:** `read_file` and `write_file` only on the folders the task touches. Always deny `read_file(<repo root>/.env)` and `write_file(<repo root>/.env)`.
   - **Git:** `command(git status)`, `command(git diff)`, `command(git log)`.
+  - **Tests:** `read_file(<repo root>/.env.test)`, `command(regex:(Set-Location apps/api; )?uv run --env-file ../../.env.test pytest( [^;&|]*)?)` and `read_url(127.0.0.1)`, so AGY runs the database tests itself. `.env` stays denied. The `[^;&|]` class keeps another command from being chained after an allowed one: a command rule matches the whole chained line, and only the sandbox's file rules stopped `; Get-Content ../../.env` in the trial.
+  - Tested on 2026-12-09 in a throwaway copy with a fake `.env`: the database tests ran (54 passed), and a chained `Get-Content ../../.env` was refused by the sandbox. AGY retries a command that fails in the sandbox outside it, where the sandbox's file and network rules do not apply; a rule that allows chaining would then let it read `.env`.
   - **Checks:** the commands of `AGENTS.md` section 8 the task needs (on Windows a command rule must match the whole line, so use `command(regex:...)` where arguments vary).
   - **Dependencies, default list:** `command(regex:uv sync --locked( .*)?)`, `command(regex:npm ci( .*)?)`, plus `read_url(pypi.org)`, `read_url(files.pythonhosted.org)`, `read_url(registry.npmjs.org)` (these open the sandbox's network to those hosts only) and `write_file` on the uv and npm cache folders (`uv cache dir`, `npm config get cache`).
   - **Dependencies, extended list:** add `command(regex:uv (add|lock)( .*)?)` and `command(regex:npm install( .*)?)` only when the task names a new dependency.
@@ -52,7 +54,7 @@ Added by the owner (2026-12-09): this computer is shared with another project th
 
 - Cite requirement IDs from `docs/spec/requirements.md`; do not restate them in other words.
 - Keep a task small enough to review in one sitting: one behavior, one pull request.
-- Write the acceptance tests before handing over, and confirm they fail for the right reason.
+- Write the acceptance tests before handing over, and confirm they fail for the right reason from the failure message. Do not write a draft implementation to validate them (owner, 2026-12-09).
 
 ## Secrets and `.env`
 
@@ -61,11 +63,17 @@ Added after a session printed the real `.env` into a transcript (2026-12-08).
 - Never print `.env`: no `cat`, `Get-Content`, `type`, `grep`, `Select-String` or any other command whose output shows its values.
 - Never test a command that edits `.env` against the real file. Test it on a fake file at an absolute path in a scratch folder, and check the current folder before the command writes anything.
 - To check keys, print only their names with `ok` or `EMPTY`.
+- `.env.test` (repository root, ignored by Git) is the only environment file AGY may read. It holds the local test Postgres credentials (`DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD`, `EMBED_DIM`) and the non-secret test values CI uses, never an API key. Build it from `.env` with a script that prints only key names. The two role passwords must match `.env`: the test migration sets them on cluster-wide roles.
 
 ## Reviewing
 
 - Use a new session, so the review starts from the files and not from what you remember writing.
 - Follow `AGENTS.md`, section 5.
+- Do not rerun the full suite after AGY: read its output in the Handoff, run only the task's own tests and the live tests that need a real key. CI is the independent check of the whole suite.
+
+## Reports to the owner
+
+Short (owner, 2026-12-09): what changed state, what needs the owner's decision, and the paid spend.
 
 ## When to stop
 
