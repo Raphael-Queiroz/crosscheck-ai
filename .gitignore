@@ -47,4 +47,4 @@ spikes/data/
 
 # Seed: downloaded FAA files, built clinic PDFs, local tenant files (T-027)
 seed/.cache/
-data/
+/data/

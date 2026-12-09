@@ -1,6 +1,6 @@
 # T-027 — Seed command
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -158,3 +158,60 @@ None.
 - Real `--estimate` and paid `seed` were not run, per Verification instructions. No acceptance tests, `Ingestor`, `golden_check`, golden sets, sources, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-027-seed` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+**Verdict: approved.** Reviewed from `git diff main...HEAD` (commits `968883f`..`1529eab`) and the checks below, run by the reviewer. No blocker, no major; four minors, none sends the task back.
+
+**Requirements and decision points.**
+
+| Item | Result | Evidence |
+|---|---|---|
+| `R-ING-06` builds both showcases from scratch | pass | `app/seed.py:825-1003`; `test_seed_builds_both_showcase_tenants` (2 aviation + 5 clinic, all `ready`, chunks > 0) |
+| `R-ING-06` twice changes nothing | pass | skip by SHA-256 per tenant `seed.py:884-889, 959-969`; `test_running_seed_twice_changes_nothing` (counts and document rows equal, no download); `test_seed_db.py:120` (`ready == 7` on both runs, a `pending` seed document is not duplicated) |
+| `R-ING-06` wrong hash aborts | pass | `seed.py:691-698` (file removed, `SeedError` names the slug); `test_a_wrong_hash_aborts_with_an_error_and_writes_nothing`, `test_a_cached_file_with_a_wrong_hash_is_downloaded_again` |
+| `R-ING-03` metadata on seeded documents | pass | `DocumentMeta` from YAML `seed.py:310-316, 359-367`; `page_count` set by `Ingestor`; `test_seeded_documents_record_their_metadata` |
+| `R-TEN-05` seed is a maintenance-role user | pass | tenant upsert and reset on `maintenance_url` `seed.py:902-948`; documents via `add_document` (app role) and `Ingestor`; `seed.py` added to `CREDENTIAL_READERS` (`tests/test_isolation.py:23`), isolation tests pass |
+| D-027 (1) inputs | pass | `_load_tenants`, `_load_manifest_documents`, `_load_clinic_documents` `seed.py:219-374`; `documents: clinic|manifest` `seed.py:259-261` |
+| D-027 (2) order, no DB write before every check | pass | `_prepare_seed` (`seed.py:629-745`): download + SHA-256 + bytes + page count, then clinic build, then `check_golden_file` for every tenant; `run_seed` calls it at `seed.py:850` before any connection. The `Ingestor` constructor (`seed.py:841`) opens no connection (`ingest.py:123-142`). After the checks only reads happen (`seed.py:854-889`), the stopped-document refusal (`seed.py:891-898`) comes before the tenant upsert (`seed.py:902`), the reset (`seed.py:937`) and `add_document` (`seed.py:962`). Tests: wrong hash and missing golden quote leave counts unchanged |
+| D-027 (3) clinic PDFs | pass | constants `seed.py:44-54` (52 lines per page), word wrap by Helvetica widths `seed.py:380-398`, `#` dropped and `- ` to `• ` `seed.py:401-418`, WinAnsi with escaping `seed.py:421-435`, no date or id in `_render_pdf` `seed.py:438-478`, overflow error names file and page `seed.py:528-534`; the four D-020/D-027 acceptance tests pass (50/50 clinic golden items, identical bytes) |
+| D-027 (4) rerun, `--retry-failed` | pass | without the flag: `SeedError` naming title, slug and status and saying `--retry-failed` (`seed.py:891-898`). With it: only rows whose SHA-256 matches a seed document of a showcase tenant, read under that tenant's RLS (`seed.py:870-889`), are reset by id with the maintenance role (`seed.py:937-948`). `test_only_the_retry_flag_processes_a_stopped_document_again[failed|processing]`, `test_ingestion_failure_raises_seed_error_and_retry_recovers_only_failed_document` (one text re-embedded), `test_retry_failed_leaves_unrelated_sandbox_documents_untouched` |
+| D-027 (5) roles, paid key | pass | `embed=providers.embed_documents` (`seed.py:1174`), which uses `EMBED_PAID_API_KEY` only and reserves against the paid cap (`providers.py:522-537`); `PgUsageStore` as in `ingest.main` |
+| D-027 (6) estimate | pass | `seed.py:751-819`: `characters` = sum of chunk text lengths, the same texts `Ingestor` embeds (`ingest.py:244`); `tokens = characters // CHARS_PER_TOKEN` (4); `cost = tokens * price / MICRO_USD` (1,000,000); `by_document` split by characters so it sums to `cost_usd`; table per document and total `seed.py:1048-1062`; `test_the_estimate_writes_nothing_and_calls_no_provider` |
+| D-027 (7) PyYAML | pass | `yaml.safe_load` `seed.py:211`; `pyyaml>=6.0.4` (MIT) is the only new dependency (`pyproject.toml`, `uv.lock`: two lines; it was already locked through `uvicorn[standard]`) |
+| D-027 (8) `IndexingSettings` | pass | `config.py:9-35` holds the three fields, defaults and validators unchanged; `Settings(IndexingSettings)` `config.py:38` keeps the same fields and validation (full suite green). `seed.py` never builds `Settings()` (only `IndexingSettings()` `seed.py:1101-1103` and `ProviderSettings()` on a full run `seed.py:1155`); `--estimate` returns at `seed.py:1131` before any `DATABASE_URL*` or provider read; `test_cli_estimate_needs_no_db_or_provider_keys_and_prints_table` |
+| D-027 (9) names, keys, notices | pass | `seed/tenants.yaml` matches `ui-brief.md:11-12, 277-278` and `pk_clinic_demo` in `architecture.md:141` |
+| Spec item 1 `fetch_file` | pass | `urllib` with `USER_AGENT`, http(s) only before and after redirects, temp `.part` then `os.replace`, cleanup on error, credentials stripped from the message (`seed.py:551-606`); unit tests `test_seed_unit.py:365-444` |
+| Spec item 4 `AGENTS.md` | pass | two rows in section 8, the second marked paid, Windows `--data-dir` note |
+| Security | pass | no secret printed: `Seed failed` and `Invalid provider configuration` pass through `_redact_text` (URL and libpq passwords, paid/free embed keys, slot keys) `seed.py:1147-1188`; tests `test_cli_full_run_requires_database_urls_and_redacts_secrets_on_error`, `test_cli_full_run_seeds_postgres_and_prints_no_credentials`. Slugs reject `/`, `\`, `:`, NUL, `.` and `..` (`seed.py:153-163`), so cache paths stay under `<cache_dir>/<tenant>/`; stored files go through `add_document` (`<data_dir>/<tenant id>/<uuid>.pdf`). No secret, no model output, no unrelated change in the diff |
+| Hard-coded limits | pass | only the D-027 layout constants; chunk sizes from `IndexingSettings`, price from `EMBED_PAID_PRICE_IN` |
+
+**Findings.**
+
+1. **minor**: `seed.py:26, 57` import `pypdf._codecs.core_font_metrics`, a private pypdf module. The data is safe: these are the standard Adobe Helvetica AFM widths, which do not change. `uv.lock` pins pypdf 7.3.1. The risk is an upgrade allowed by `pypdf>=7.3.1` that moves or renames the module. That would fail loudly: `ImportError` on `import app.seed`, and every seed test fails. It would not silently change the PDF bytes. The silent case would matter, because a changed clinic SHA-256 makes the next seed add the clinic documents a second time. When the file is next touched, either vendor the 316 widths or add a test that pins the SHA-256 of one built clinic PDF.
+2. **minor**: `fetch_file` calls `urlopen(request)` with no timeout (`seed.py:574`). A stalled 92 MB download blocks the run forever. No data is at risk: the cache write is atomic and nothing reaches the database. A fix needs a configuration key, so leave it until the seed runs unattended (M5).
+3. **minor**: `_wrap_line` (`seed.py:384-398`) puts a single word wider than the text width (about 90 characters with no space, for example a long URL) on a line of its own past the right margin, without an error. The current sources have no such word, since the clinic golden check passes 50/50.
+4. **minor**, from the writer's commit `968883f` and not the implementer's: the `.gitignore` entry `data/` has no anchor, so it ignores every `data/` folder in the repository. Example: `git check-ignore -v apps/web/src/data/x.ts` matches `.gitignore:50`. Use `/data/`.
+
+**Notes for the orchestrator (no finding).**
+- `run_seed` runs `Ingestor.run_once` until nothing is `pending`, as the spec asks. If any other tenant has `pending` documents at that moment, the seed embeds them on the paid key. Nothing uploads in M2; T-033 should keep this in mind.
+- Edit a clinic source or change a manifest file, and the next seed adds a document with the new SHA-256 and keeps the old one: D-027 point 4 matches only by hash. If sources are ever edited after the paid seed, remove the old document by hand. That deletion needs the owner gate.
+- The estimate rounds tokens down over the total, as D-027 says. The provider reserves by rounding up per batch (`providers.py:279-280`). The difference is under one token per batch.
+- The handoff's fixture bug in `tests/test_seed.py` was fixed by the writer in `1529eab` (one `mkdir`). No acceptance test was weakened.
+
+**Checks run by the reviewer** (from `apps/api`, Postgres up through `docker compose`, 2026-12-09):
+
+```
+> uv lock --check
+Resolved 37 packages in 0.73ms
+> uv run ruff check .
+All checks passed!
+> uv run ruff format --check .
+57 files already formatted
+> uv run --env-file ../../.env pytest -q -p no:cacheprovider
+...............................................                          [100%]
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+837 passed, 2 skipped, 1 warning in 79.90s (0:01:19)
+> uv run --env-file ../../.env pytest -q -p no:cacheprovider -rs tests/test_seed.py tests/test_seed_db.py tests/test_seed_unit.py tests/test_isolation.py
+100 passed in 24.48s
+```
+
+The 2 skips are in `tests/test_answer_live.py` (live tests, off without `CROSSCHECK_LIVE_TESTS`). None of the seed tests was skipped. The reviewer did not run the real `--estimate` or the paid seed.
