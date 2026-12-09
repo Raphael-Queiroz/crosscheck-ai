@@ -18,6 +18,10 @@ Send one short message and nothing else:
 
 > Read `AGENTS.md`, then `docs/tasks/T-NNN-slug.md`. Do the step named in its Status line and fill the matching section. Reply with the word DONE when the file is updated.
 
+When the step is implementation, add one line to that message (owner, 2026-12-09):
+
+> Implementer tests that touch the database use the test Postgres (the `db` fixture), not a fake database that compares SQL text.
+
 Do not paste the spec or summarize it in the message. If AGY asks a question in chat, answer by editing the Spec section and tell it to re-read the file.
 
 How to run AGY:
