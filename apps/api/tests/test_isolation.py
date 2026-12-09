@@ -11,6 +11,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import errors
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from app.config import Settings
 from app.migrate import migrate
@@ -320,4 +321,67 @@ def test_migrate_refuses_an_admin_url_that_uses_an_application_role(role):
             app_password="a",
             maintenance_password="m",
             embed_dim=8,
+        )
+
+
+# Rework round 1 (AGY review findings).
+def test_resolve_tenant_returns_the_id_for_an_active_sandbox(seeded, app_conn):
+    resolved = app_conn.execute(
+        "SELECT resolve_tenant(%s)", (seeded["x"]["public_key"],)
+    ).fetchone()[0]
+
+    assert resolved == seeded["x"]["id"]
+
+
+def test_resolve_tenant_is_owned_by_owner_with_a_fixed_search_path_and_app_only(admin):
+    owner, config = admin.execute(
+        """
+        SELECT pg_get_userbyid(proowner), proconfig FROM pg_proc
+        WHERE oid = 'resolve_tenant(text)'::regprocedure
+        """
+    ).fetchone()
+    can_execute = {
+        role: admin.execute(
+            "SELECT has_function_privilege(%s, 'resolve_tenant(text)', 'EXECUTE')", (role,)
+        ).fetchone()[0]
+        for role in ("app", "maintenance")
+    }
+    public_grant = admin.execute(
+        """
+        SELECT count(*) FROM pg_proc, aclexplode(proacl) AS acl
+        WHERE oid = 'resolve_tenant(text)'::regprocedure AND acl.grantee = 0
+        """
+    ).fetchone()[0]
+
+    assert owner == "owner"
+    assert config == ["search_path=public, pg_temp"]
+    assert can_execute == {"app": True, "maintenance": False}
+    assert public_grant == 0
+
+
+def test_set_tenant_accepts_a_uuid_string(seeded, app_conn):
+    set_tenant(app_conn, str(seeded["a"]["id"]))
+
+    assert tenant_ids_in(app_conn, "document") == {seeded["a"]["id"]}
+
+
+def test_insert_with_no_tenant_context_is_rejected(seeded, app_conn):
+    with pytest.raises(errors.InsufficientPrivilege):
+        insert_row(app_conn, "document", seeded["a"])
+
+
+def test_migrate_refuses_an_application_role_reached_through_pguser(db, monkeypatch):
+    # No user in the URL: libpq falls back to PGUSER, which the pre-connect check cannot see.
+    params = conninfo_to_dict(db.admin)
+    params.pop("user", None)
+    params.pop("password", None)
+    monkeypatch.setenv("PGUSER", "app")
+    monkeypatch.setenv("PGPASSWORD", db.app_password)
+
+    with pytest.raises(ValueError, match="app"):
+        migrate(
+            make_conninfo(**params),
+            app_password=db.app_password,
+            maintenance_password=db.maintenance_password,
+            embed_dim=db.embed_dim,
         )

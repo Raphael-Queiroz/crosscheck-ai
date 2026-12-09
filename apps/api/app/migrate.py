@@ -104,6 +104,11 @@ def migrate(
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"), key=lambda path: path.name)
 
     with psycopg.connect(admin_url, autocommit=True) as conn:
+        # libpq may take the user from PGUSER, which the check above cannot see.
+        if conn.info.user in APPLICATION_ROLES:
+            raise ValueError(
+                f"admin_url must not log in as the application role {conn.info.user!r}"
+            )
         with conn.transaction():
             conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             _ensure_roles(

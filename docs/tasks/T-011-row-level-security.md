@@ -1,6 +1,6 @@
 # T-011 — Row-level security and isolation tests
 
-- **Status:** changes-requested
+- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -105,6 +105,27 @@ FAILED tests/test_isolation.py::test_row_level_security_is_enabled_and_forced_on
 - With a policy removed, `FORCE` plus no policy means "deny all", so the drill fails by hiding rows rather than leaking them; the catalog test catches it either way. Removing only `FORCE` changes nothing for `app` (it does not own the tables) and is caught by the catalog test alone.
 - A policy weakened to `USING (true)` would be caught by the behavior tests (`…_sees_only_its_own_rows`), not by the catalog test.
 - Reviewer, please look first at: the `owner_resolves_keys` policy (does it widen anything for `app`?), `resolve_tenant` (definer rights, `search_path`, expired sandboxes), and `set_tenant` (no string formatting into SQL).
+
+**Rework round 1 (implementer).** Answers each finding of the round-1 review; no existing test was changed.
+- `major` active sandbox → `test_resolve_tenant_returns_the_id_for_an_active_sandbox`.
+- `major` definer hardening → `test_resolve_tenant_is_owned_by_owner_with_a_fixed_search_path_and_app_only` (owner is `owner`, `proconfig` is `search_path=public, pg_temp`, `app` may execute, `maintenance` may not, no `PUBLIC` entry in the ACL).
+- `minor` `PGUSER` → `migrate.py` also checks `conn.info.user` right after connecting; `test_migrate_refuses_an_application_role_reached_through_pguser` (it failed before the fix).
+- `minor` → `test_set_tenant_accepts_a_uuid_string`, `test_insert_with_no_tenant_context_is_rejected`.
+
+Database run for the reviewer (throwaway `pgvector/pgvector:0.8.7-pg18`, the four T-010 keys):
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 13 files already formatted
+apps/api> uv run pytest -q             -> 88 passed in 4.35s
+== drill: "OR expires_at > now()" removed from resolve_tenant
+FAILED tests/test_isolation.py::test_resolve_tenant_returns_the_id_for_an_active_sandbox
+1 failed, 49 passed in 3.89s
+== drill: "SET search_path" and "REVOKE EXECUTE ... FROM PUBLIC" removed
+FAILED tests/test_isolation.py::test_resolve_tenant_is_owned_by_owner_with_a_fixed_search_path_and_app_only
+1 failed, 49 passed in 3.53s
+== migration restored (git diff shows no change to 0002_row_level_security.sql)
+```
+The policy-removal and RLS-disabled drills of round 0 are above and still apply (the policies did not change).
 
 ## Review (reviewer)
 
