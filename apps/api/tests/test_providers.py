@@ -83,8 +83,9 @@ def layer(config, handler, store=None, clock=None):
     )
     return built, transport
 
-    """Answers by host. A value is a response, a list used in order (last one repeats) or a callable."""
-    """Handler that answers by host; a value may be a response, a list consumed in order, or a callable."""
+
+def by_host(responses: dict):
+    """Answers by host: a response, a list used in order (the last repeats), or a callable."""
 
     def handler(url, headers, body):
         host = url.split("/")[2].split(".")[0]
