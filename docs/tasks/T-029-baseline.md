@@ -43,6 +43,19 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 - The result is saved under that day's date. The 2026-12-09 run at 4 s stays as a record only; the 20 s run becomes the aviation baseline.
 - Up to 5 items with an unavailable judge: record both readings of answer correct and go on to the closing report. More than 5: stop and report. Never run a third time without the owner's approval.
 
+**Finding: `judge-groq` rejects correct answers that add a true detail (2026-12-09, clinic run).**
+- The judge sees only the question, the reference answer and the candidate answer (`build_judge_messages` in `apps/api/app/eval.py`). `judge-groq` marks any detail missing from the reference as wrong; `judge-gemini` accepted the same answers in 3 of the 4 cases and was unavailable in the fourth.
+- All four details are in the source documents:
+
+| Item | Extra detail in the answer | Source | In the accepted quote? |
+|---|---|---|---|
+| `cl-guia-06` | donated or discarded after 30 days | `seed/clinic/guia-do-paciente.md`, line 183 | yes |
+| `cl-exam-03` | bottle kept in the fridge within the 2 hours | `seed/clinic/preparo-de-exames.md`, line 81 | yes |
+| `cl-tele-04` | PDF with a QR code | `seed/clinic/teleconsulta.md`, line 92 | yes |
+| `cl-conv-05` | R$ 280 and R$ 120 | `seed/clinic/convenios-e-valores.md`, lines 59 and 62 (R$ 280 also on line 103, next to the quoted sentence) | no (the quote has only R$ 400) |
+
+- Effect: clinic answer correct is understated by up to 4 items (3 if `cl-conv-05` stays without a `judge-gemini` verdict). The judge rule is to be settled before the aviation rerun, so both baselines use the same judge.
+
 ## Decisions (owner)
 
 Pending: they come after both results.
