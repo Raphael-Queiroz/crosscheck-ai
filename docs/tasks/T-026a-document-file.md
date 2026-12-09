@@ -1,6 +1,6 @@
 # T-026a — Document file route and its isolation tests
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -97,6 +97,8 @@ No other new key. Nothing is hard-coded: the expiry comes from `VISITOR_TOKEN_TT
 - A link revocation list: links expire on their own.
 
 ## Spec check (implementer, before any code)
+
+No questions (the implementer wrote the spec and D-026).
 
 ## Handoff (implementer)
 
