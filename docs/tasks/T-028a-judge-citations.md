@@ -1,6 +1,6 @@
 # T-028a — Judges see the verified citations; item interval in the result
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -123,11 +123,28 @@ None.
 
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-EVL-05` | | |
-| `R-EVL-07` | | |
+| `R-EVL-05` (as changed by D-029) | pass | `build_judge_messages` (`apps/api/app/eval.py:439-455`) encodes one JSON object, `ensure_ascii=False`, with `question`, `reference_answer`, `candidate_answer`, `citations` in that order; each citation is rebuilt as exactly `{"title", "page", "quote"}` (`eval.py:450-453`), so `n`, `document_id`, `revision`, `url` of `verify.py:124-133` and any chunk text are left out. `_run_judges` builds the messages once and sends the same list to every judge slot (`eval.py:471-480`); `run_eval` passes `verified.sources` only on answered answerable items (`eval.py:610-616`), so dropped citations are never sent. Prompt opening names the four fields and describes `"citations"` (`eval.py:92-95`); the extra-detail sentence is verbatim and is its own line inside the rubric, after rule 6 (`eval.py:118-120`); rules 1-6 unchanged. Tests: `test_eval_unit.py::test_build_judge_messages_encodes_json_data_without_escaping_portuguese`, `::test_judge_prompt_names_citations_and_extra_detail_rule`, `test_eval_db.py::test_five_item_run_writes_json_and_markdown_through_the_real_pipeline` (both judges, same list, dropped quote absent) pass. |
+| `R-EVL-07` (item interval, D-029) | pass | `meta["item_interval_seconds"] = eval_settings.eval_item_interval_seconds` (`eval.py:671`); `render_markdown` adds `- **Item interval:** {value:g} s` right after the `Items` line and leaves it out when the key is missing (`eval.py:375-376`). Tests: `test_eval_unit.py::test_render_markdown_shows_item_interval_when_recorded`, `test_eval_db.py` (`meta["item_interval_seconds"] == 4`) pass. Other header lines (date, models, golden-set version, AI notice) unchanged. |
 
-**Commands run by the reviewer.**
+Scope checks. No change to `summarize`, the metrics, the scoring or the table body (only the header block of `render_markdown` was restructured to insert one line). No new configuration key (`EVAL_ITEM_INTERVAL_SECONDS` already existed, `eval.py:161`), no new dependency (`pyproject.toml` and `uv.lock` untouched), no hard-coded limit. The added lines of the diff, tests included, contain no read of an environment file and no network access (searched for `env`, `environ`, `getenv`, `open(`, `socket`, `http`, `urlopen`, `requests`, `subprocess`: no match). The only caller of `build_judge_messages` and `_run_judges` outside tests is `run_eval`, updated. `docs/spec/*` and `docs/decisions.md` changes on the branch are the writer's (D-029, `R-EVL-05`).
+
+**Commands run by the reviewer.** From `apps/api`, on 2026-12-09:
+```
+uv run ruff check .
+All checks passed!
+
+uv run ruff format --check .
+65 files already formatted
+
+uv run --env-file ../../.env.test pytest tests/test_eval_unit.py tests/test_eval_db.py tests/test_eval_runner_db.py tests/test_eval.py
+======================== 47 passed, 1 warning in 2.69s ========================
+```
+Full suite not rerun (CI is the independent check). The Handoff's full-suite run had the acceptance-assertion bug at `test_eval_db.py:265` (fixed by the writer in `03e7fb7`) and two `test_transport_user_agent.py` failures from the AGY sandbox proxy; those two pass outside the sandbox (writer's note above). No live or paid call.
 
 **Findings.**
+1. `minor` — `render_markdown` also leaves the line out when `item_interval_seconds` is `None` (`eval.py:375`); the spec names only a missing key, and the Handoff says "Deviations: None". Harmless (`run_eval` always writes a float) and covered by a test, but it is an undeclared extension.
+2. `minor` — `test_eval_runner_db.py::test_build_judge_messages_and_render_markdown_edge_cases` is a pure unit test placed in the database test file, and mostly repeats the acceptance unit tests. Its one new case (an interval of `0` prints `0 s`) is worth keeping; it belongs in `test_eval_unit.py`.
 
-**Verdict.**
+No blocker, no major.
+
+**Verdict.** `approved`.
