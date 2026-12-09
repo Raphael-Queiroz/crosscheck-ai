@@ -1,6 +1,6 @@
 # T-029a — Accent check: search with and without accents
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
