@@ -43,7 +43,7 @@ It refuses bad inputs before it touches the database, and a second run changes n
      - `tokens = characters // 4`.
      - `cost_usd = tokens * price_in / 1_000_000`.
    - `run_seed(*, seed_dir, golden_dir, cache_dir, data_dir, maintenance_url, app_url, embed, embedding_model, chunk_chars, chunk_overlap, fetch) -> SeedReport` runs D-027 points 1 to 5.
-     - `SeedReport` has at least `added`, `skipped` and `ready`.
+     - `SeedReport` has at least `added`, `skipped` and `ready`; `ready` is the number of seed documents in `ready` at the end of the run (spec check 2, answer a: 7 on both runs of the tests).
      - It processes the pending documents with `Ingestor.run_once` until no pending document is left.
      - If any document of the seed ends `failed`, it raises `SeedError`.
    - `fetch(url: str, destination: Path) -> None` downloads one file. The command passes a real downloader. Use `urllib`, with the `User-Agent` of `app.providers.USER_AGENT`, writing to a temporary name, then renaming. Tests pass a fake.
@@ -55,7 +55,7 @@ It refuses bad inputs before it touches the database, and a second run changes n
    - `DocumentMeta` takes `title`, `source_url` (the `url`, aviation only), `revision`, `effective_date` and `language` from the YAML.
 2. **Command.** `python -m app.seed [--estimate] [--data-dir PATH] [--cache-dir PATH]`, run from `apps/api`.
    - Defaults: `DATA_DIR` from `Settings`, and `<repository>/seed/.cache`. The seed and golden folders are those of the repository.
-   - The command reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE`, `ProviderSettings` and `Settings` (chunk sizes) from the environment.
+   - Configuration (spec check 1, answer a): the command does not build `Settings()`, which needs API-only keys. It reads `CHUNK_CHARS`, `CHUNK_OVERLAP` and, without `--data-dir`, `DATA_DIR` from the environment, with defaults taken from `Settings.model_fields[...].default` and the same validation as `Settings`. A full run also reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` and `ProviderSettings()`. `--estimate` reads only `CHUNK_CHARS`, `CHUNK_OVERLAP` and `EMBED_PAID_PRICE_IN` (required, finite, `>= 0`).
    - Embedding uses `ProviderLayer.embed_documents` with a `PgUsageStore`, like `ingest.main`.
    - It prints a short summary. It never prints a URL with credentials or any key.
    - `--estimate` needs no database URL and no provider key.
@@ -92,6 +92,18 @@ Nothing is hard-coded except the D-027 layout constants: page size, margins, fon
 - The evaluation runner (T-028).
 
 ## Spec check (implementer, before any code)
+
+1. **Reading `Settings` and `ProviderSettings` in `--estimate` (and full `seed`) conflicts with "`--estimate` needs no database URL and no provider key".** Spec item 2 states that `python -m app.seed` reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE`, `ProviderSettings`, and `Settings` (chunk sizes, plus default `DATA_DIR`), while also stating that `--estimate` needs no database URL and no provider key. However:
+   - `Settings` (`apps/api/app/config.py:9-25`) requires `DATABASE_URL`, `SESSION_SECRET`, `TURNSTILE_SECRET`, and `VISITOR_TOKEN_TTL_HOURS` (none have defaults). Calling `Settings()` in `app.seed` therefore makes `--estimate` fail whenever `DATABASE_URL` or those three API-only keys are unset — and on a full run it would also require `SESSION_SECRET`, `TURNSTILE_SECRET`, and `VISITOR_TOKEN_TTL_HOURS`, which `seed` never uses (compare `apps/api/app/ingest.py:421-453`, which reads `DATABASE_URL` and `DATABASE_URL_MAINTENANCE` from `os.environ` without instantiating `Settings()`).
+   - `ProviderSettings` (`apps/api/app/providers.py:72-88`) requires `LLM_SLOTS`, `LLM_SLOT_COOLDOWN_SECONDS`, `LLM_REQUEST_TIMEOUT_SECONDS`, `EMBED_BASE_URL`, and `EMBED_MODEL` in addition to `EMBED_PAID_PRICE_IN`, none of which `--estimate` uses (though it requires no API keys).
+   Which resolution should `app.seed` use?
+   - **(a)** Do not instantiate `Settings()` in `app.seed` (matching `ingest.main`): read `CHUNK_CHARS`, `CHUNK_OVERLAP`, and (when `--data-dir` is omitted) `DATA_DIR` from `os.environ`, taking their defaults from `Settings.model_fields[...].default` (no hard-coded limits; validating chunk parameters and rejecting blank `DATA_DIR` as `Settings` does). In `--estimate` mode, read only `CHUNK_CHARS`, `CHUNK_OVERLAP`, and `EMBED_PAID_PRICE_IN` (required, finite `>= 0`) — no `DATABASE_URL`, no API-only keys, no `LLM_SLOTS`, and no provider keys. On a full run, read `DATABASE_URL`, `DATABASE_URL_MAINTENANCE`, `ProviderSettings()`, `CHUNK_CHARS`, `CHUNK_OVERLAP`, and `DATA_DIR` (if `--data-dir` is omitted).
+   - **(b)** Same as (a) for avoiding `Settings()`, except `--estimate` still instantiates `ProviderSettings()` (so `--estimate` requires `LLM_SLOTS`, `EMBED_BASE_URL`, `EMBED_MODEL`, `LLM_SLOT_COOLDOWN_SECONDS`, `LLM_REQUEST_TIMEOUT_SECONDS`, and `EMBED_PAID_PRICE_IN`, just no database URL and no provider API keys).
+2. **Meaning of `SeedReport.ready` on a rerun.** Spec item 1 requires `SeedReport` to have at least `added`, `skipped`, and `ready`, and `apps/api/tests/test_seed.py:242,288` asserts only `added` and `skipped` (`7, 0` on the first run; `0, 7` on the second). On a second run where all 7 seed documents are already `ready`, should `report.ready` be:
+   - **(a)** the total number of seed documents in `status = 'ready'` at the end of the run (`7` on run 1, `7` on run 2), or
+   - **(b)** the number of documents transitioned to `ready` during this run (`7` on run 1, `0` on run 2)?
+
+**Writer's answers (2026-12-09).** 1: (a). 2: (a). Spec items 1 and 2 updated.
 
 ## Handoff (implementer)
 
