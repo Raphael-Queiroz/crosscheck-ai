@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -114,3 +114,39 @@ None.
 - No acceptance tests, `app/ingest.py`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-023-hybrid-search` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+Reviewed `git diff origin/main...HEAD`. The local `main` is one commit behind `origin/main`, so `git diff main...HEAD` also shows the `CLAUDE.md` and T-022 lines of the merged docs PR #25. Against `origin/main` the diff holds only T-023 files. `apps/api/app/ingest.py`, `pyproject.toml` and `uv.lock` are unchanged. The implementer commit `94ec6b7` does not touch `tests/test_search.py`. The only later change to that file is the writer's raw string in `8f63924`.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-RET-01` | pass | `apps/api/app/search.py:13-114`. The full-text list matches `c.tsv @@` an OR tsquery built only from PostgreSQL lexemes of the question (`:15-20`, one-character lexemes dropped at `:19`). The vector list orders by cosine distance (`:44-65`). Each list keeps `candidates` rows, ranked by `ROW_NUMBER()` with `chunk_id ASC` as the tie-break (`:24`, `:49`). The score is `Σ 1/(rrf_k + rank)` over a `FULL OUTER JOIN` (`:72-86`). Hits are ordered by score, then distance ASC, then `chunk_id` ASC, and cut at `LIMIT top_k` (`:109-113`). `similarity` is set for every hit, including keyword-only hits (`:94-98`). All values are bound parameters. Acceptance tests `test_search.py:105-170` and implementer tests `test_search_db.py:132-210` pass. |
+| `R-RET-02` (mechanism) | pass | A chunk that shares no word with the question comes in through the vector list alone. `test_a_meaning_only_match_is_returned` (`test_search.py:118`) passes. The full-question tests `[en]` and `[pt]` (`:248`) pass. Measuring this with the real embedding model is left to T-028/T-029. |
+| `R-RET-03` (check) | pass | `best_similarity` is `1 - distance` of the vector list's rank-1 row (`search.py:67-71`). That list covers all of the tenant's searchable chunks, before `top_k`, so the value is the tenant-wide best. When there are none, `CROSS JOIN best` returns no rows and the result is `None` (`:108`, `:197-198`). `lacks_evidence` returns `True` for `None`/NaN or for a value strictly below the threshold (`:220-229`). `test_search.py:303-328` passes, and so does `test_best_similarity_uses_all_searchable_chunks_even_when_top_k_excludes_best_vector`. |
+| Filters and tenant | pass | `set_tenant` is called at `search.py:186`. Both lists filter on `c.tenant_id` and `d.tenant_id`, `d.status = 'ready'`, `embedding IS NOT NULL` and `embedding_model` (`:34-38`, `:58-62`). The final join filters on tenant again (`:104`). In the reviewer script, a search for another tenant's id returned `SearchResult(hits=[], best_similarity=None)`. |
+| Migration (D-023) | pass | `0003_search.sql`: `english_stop` and `portuguese_stop` (template `simple`, `ACCEPT = false`) come before `pg_catalog.simple` for the eight word token types. `tsv` is `GENERATED ALWAYS ... STORED` with a GIN index, and there is no vector index. The catalog shows the dictionaries and the configuration owned by `owner`, `attgenerated = 's'`, `to_tsvector('hybrid_search'::regconfig, text)`, and the only indexes on `chunk` are `chunk_pkey` and `chunk_tsv_gin_idx`. Running `migrate()` a second time on the test database returned `[]`. |
+| Configuration | pass | `config.py:17-19` and `:32-34` add the keys, each validated positive. `.env.example` lists the three keys with no value and no `RETRIEVAL_MIN_SIMILARITY`. `search.py` has no hard-coded limit: its only literals are the formula's `1.0`/`0.0`, rank 1, and the spec's "more than one character". |
+
+**Commands run by the reviewer.** All from `apps/api`, with Postgres running.
+
+`uv run --env-file ../../.env pytest -q --durations=15`:
+```
+0.22s call     tests/test_search.py::test_a_full_question_finds_the_chunk_that_shares_only_its_rare_words[en]
+0.20s call     tests/test_search.py::test_a_keyword_only_match_is_returned
+0.20s call     tests/test_search.py::test_a_full_question_finds_the_chunk_that_shares_only_its_rare_words[pt]
+0.19s call     tests/test_search.py::test_a_meaning_only_match_is_returned
+0.19s call     tests/test_search_db.py::test_hostile_query_with_urls_paths_and_quotes_runs_without_error
+0.19s call     tests/test_ingest.py::test_documents_are_taken_oldest_first_one_at_a_time
+0.18s call     tests/test_search.py::test_search_never_leaves_the_tenant
+531 passed, 1 warning in 17.40s
+```
+`uv run ruff check .` gave `All checks passed!`. `uv run ruff format --check .` gave `37 files already formatted`.
+
+Time per file from `--durations=0`: `test_ingest.py` 4.05 s, `test_isolation.py` 3.53 s, `test_search.py` 2.86 s, `test_search_db.py` 1.73 s. The run takes about 4.4 s longer than the earlier ~13 s on main. The two new search files (4.6 s, about 45 database tests at roughly 0.1 s each) account for all of it. Their helpers open a new admin connection for every insert. No search query is slow.
+
+The reviewer's scratch script (outside the repository) ran `search` as `app` against `crosscheck_test`, on chunks containing quotes, backslashes, a URL with a path and query, and tsquery signs. These questions all returned results without error, about 0.03 s each: `''`, `' '`, `'`, `''`, `\`, `\'`, `a & b | !c`, `castellated:*`, `castellated:* & !nut`, `(castellated <-> nut)`, `<-> <2> & | ! : * ( )`, `'castellated' | 'nut'`, `it's`, `quote's \ backslash`, `http://example.com/a?b=c&d=e`, `C:\x\y`, `'; DROP TABLE chunk; --`, `%(query)s %s {}`, control characters, `é a o`, `the and of`, and CJK text. The questions with no term left fell back to vector-only. Long questions also worked: a 600 000-character repeated word (0.06 s), 20 000 distinct words (0.68 s), and a 5 000-character single word (0.02 s). The tenant's chunk count was unchanged afterwards. `to_tsvector('public.hybrid_search', 'É o horário de pico: a b c manutenção')` gives `'b' 'c' 'horário' 'manutenção' 'pico' 'é'`. In the question, `search.py:19` drops the one-character lexemes `é`, `b` and `c`.
+
+**Findings.**
+- `minor`: a question containing a NUL byte (`"a\x00b"`) makes psycopg raise `DataError: PostgreSQL text fields cannot contain NUL (0x00) bytes` before anything reaches the database. Nothing is injected, but the search does not fall back to vector-only. PostgreSQL `text` cannot store NUL anywhere, so the T-026 route has to reject or strip it when it validates the question. Recorded here for T-026, with no change in this task (`search.py:187`).
+- `minor`: extra validation beyond the spec. `_vector_literal` rejects an all-zero or non-finite `query_vector` (`search.py:142-161`), and `lacks_evidence` treats a NaN `best_similarity` as lacking evidence and rejects a non-finite threshold (`:222-228`). This is harmless and covered by `test_search_unit.py`.
+
+**Verdict.** approved
