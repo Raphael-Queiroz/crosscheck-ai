@@ -63,6 +63,7 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 - Paid cap: up to US$ 0.03 for aviation, up to US$ 0.02 for clinic.
 - Same stop rules: up to 5 items with an unavailable judge, record both readings and go on; more than 5, stop and report. No extra run without the owner's approval.
 - The 2026-12-09 results stay as a record only. The new runs are the baseline.
+- Timing (owner, 2026-12-09): unless it is certain that the Groq daily quota resets at a fixed time, treat it as a rolling 24-hour window. Aviation starts on 2026-12-10 no earlier than 17:40 local time (24 hours after the clinic run of 2026-12-09 ended). Clinic starts no earlier than 24 hours after the aviation run ends. The owner starts each run session.
 - After the aviation run, report the numbers for the decisions that do not depend on the judge (evidence threshold, minimum quote length, third slot, accents) without waiting for clinic.
 
 ## Decisions (owner)
