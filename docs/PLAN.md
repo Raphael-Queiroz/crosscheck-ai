@@ -130,7 +130,7 @@ The orchestrator writes one short summary here when a milestone closes: what was
 
 **Open risks.**
 - Only two free answer providers are left. T-021 tests a third (note under M2).
-- The free embedding quota counts each text as a request: 1,000 texts per day and 100 per minute (owner dashboard check). That cannot index the showcases or trial uploads. D-017 (proposed, waiting for the owner) moves indexing to the paid key; the full seed costs about $0.18 and the worst upload day about $0.26 at the current `GLOBAL_UPLOAD_CHARS_PER_DAY`.
+- The free embedding quota counts each text as a request: 1,000 texts per day and 100 per minute (owner dashboard check). That cannot index the showcases or trial uploads. D-017 moves indexing to the paid key; the full seed costs about $0.18 and the worst upload day about $0.26 at the current `GLOBAL_UPLOAD_CHARS_PER_DAY`.
 - `free-groq` quotes failed verification in 4 of 10 answers. Verification drops them (D-002), but answers from that slot may come out partial more often; T-024 and T-029 measure it.
 - `gemini-3.5-flash-lite` refuses multi-part questions unless reasoning is set to low; T-021 must set it per slot.
 - Headless AGY cannot commit or run every check; the orchestrator commits its work and runs the checks in review.

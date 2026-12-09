@@ -94,8 +94,8 @@ Crosscheck is a multi-tenant platform of customer-service assistants that can be
 | R-ABU-01 | A visitor token is issued only after a Cloudflare Turnstile check passes. No question or upload is accepted without a valid token. | Test: calls without a token, with a forged token and with a failed challenge are rejected. |
 | R-ABU-02 | Limits per visitor token and per IP: questions per day, questions per minute, new trials per day. Counters live in Postgres. | One test per limit. |
 | R-ABU-03 | IP addresses are never stored in clear. Only a keyed hash is kept, and the key rotates once a day. | Test and review check. |
-| R-ABU-04 | Global daily ceilings: answer-model calls, embedding calls, uploaded files, extracted characters, active trials. | One test per ceiling. |
-| R-ABU-05 | When embedding quota runs low, new trial uploads stop before showcase questions do. | Test with ceilings set to force the order. |
+| R-ABU-04 | Global daily ceilings: answer-model calls, texts embedded with the free key, uploaded files, extracted characters, active trials. | One test per ceiling. |
+| R-ABU-05 | New trial uploads stop before showcase questions do. Indexing runs on the paid key and stops at the extracted-characters ceiling or the paid daily cap; questions are embedded with the free key first and move to the paid key when it runs out. | Test with ceilings set to force the order. |
 | R-ABU-06 | When any limit is reached the visitor gets a friendly message and a link to the demo video, never an error page. | Payload outcome `limit_reached`; browser test. |
 | R-ABU-07 | Every block is logged with its reason, and a daily count per reason can be queried. | Test. |
 | R-ABU-08 | Questions are limited to `QUESTION_MAX_CHARS`; answers to `ANSWER_MAX_OUTPUT_TOKENS`, or to the answer slot's `max_output_tokens` when it sets one. | Tests. |

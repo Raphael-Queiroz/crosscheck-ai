@@ -100,7 +100,7 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 | **Total** | — | **610** | **586** |
 
 - `GLOBAL_LLM_CALLS_PER_DAY` = **410** (70% of 586 = 410.2, rounded down; D-016). Before T-004 it was 420 (70% of 610).
-- `GLOBAL_EMBED_CALLS_PER_DAY` = **700** (70% of 1,000 RPD). The free quota counts texts, not calls (owner dashboard check, 2026-12-08); how the ceiling counts is proposed in D-017.
+- `GLOBAL_EMBED_CALLS_PER_DAY` = **700** (70% of 1,000 RPD). The free quota counts texts, not calls (owner dashboard check, 2026-12-08); since D-017 the ceiling counts texts embedded with the free key.
 
 ## Notes for later tasks
 
@@ -145,5 +145,5 @@ Price: `gemini-embedding-001` paid, $0.15 per million input tokens. Assumptions:
 | Worst day at the current `GLOBAL_UPLOAD_CHARS_PER_DAY` | 6,000,000 | about 1,765,000 | about 7,060 | **$0.26** |
 | Worst day at a proposed 5,000,000 | 5,000,000 | about 1,471,000 | about 5,880 | $0.22 |
 
-The worst day at 6,000,000 characters is above half of `PAID_DAILY_CAP_USD` ($0.25), so D-017 proposes 5,000,000. One question embedded on the paid key (about 30 tokens) costs about $0.000005.
+The worst day at 6,000,000 characters is above half of `PAID_DAILY_CAP_USD` ($0.25), so D-017 set it to 5,000,000. One question embedded on the paid key (about 30 tokens) costs about $0.000005.
 
