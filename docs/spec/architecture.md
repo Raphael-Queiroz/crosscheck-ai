@@ -115,7 +115,7 @@ All under `/v1`, called by the web app and the widget. Tenant-scoped routes requ
 | `GET /v1/documents/{id}/file` | The PDF, only inside its tenant |
 | `GET /v1/quality` | Latest evaluation summary |
 
-The visitor token is `v1.<visitor id>.<issued at>.<HMAC>` signed with `SESSION_SECRET`. It is stored in the iframe's `localStorage`, never in a cookie.
+The visitor token is `v1.<visitor id>.<issued at>.<HMAC>` signed with `SESSION_SECRET`. It is stored in the iframe's `localStorage`, never in a cookie. It expires `VISITOR_TOKEN_TTL_HOURS` after `issued at`: an expired token gets `401`, and the widget runs the Turnstile check again for a new one (D-019).
 
 ## 7. AI provider layer
 
@@ -179,6 +179,7 @@ Every limit is a key. The defaults below are development defaults; production va
 | `CHUNK_CHARS`, `CHUNK_OVERLAP` | 1000, 150 | |
 | `MESSAGE_RETENTION_DAYS` | 7 | Showcase conversations |
 | `SESSION_SECRET` | — | Signs visitor tokens |
+| `VISITOR_TOKEN_TTL_HOURS` | 24 | Life of a visitor token |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | — | Use Cloudflare's documented test keys in development and CI |
 | `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` | — | `app` and `maintenance` roles |
 | `DATA_DIR` | `/data` | Root of tenant files |
