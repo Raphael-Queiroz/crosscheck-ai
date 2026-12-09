@@ -229,6 +229,53 @@ def test_full_text_vector_is_filled_from_the_chunk_text(db, corpus, q):
     assert indexed == 1
 
 
+@pytest.mark.parametrize(
+    "question, text, filler",
+    [
+        (
+            "What torque applies to the castellated nut?",
+            "Torque the castellated nut to the published value",
+            "What is this for the crew and the day",
+        ),
+        (
+            "Qual é o horário de atendimento da clínica aos sábados?",
+            "Atendimento aos sábados: das 8h às 12h",
+            "O que é isso para a equipe de hoje",
+        ),
+    ],
+    ids=["en", "pt"],
+)
+def test_a_full_question_finds_the_chunk_that_shares_only_its_rare_words(
+    db, corpus, q, question, text, filler
+):
+    tenant, document = corpus
+    fillers = [
+        add_chunk(db, tenant, document, f"{filler} {n}", vec(db.embed_dim, (0, 1.0), (n, 0.1 * n)))
+        for n in range(1, 6)
+    ]
+    keyword = add_chunk(db, tenant, document, text, orthogonal(db, 9))
+
+    result = run(db, tenant, question, q, top_k=4, candidates=3)
+
+    assert keyword in ids(result)
+    # Sharing only common words is no full-text match: each filler scores by its vector rank alone.
+    for rank, chunk in enumerate(fillers[:3], start=1):
+        (hit,) = [h for h in result.hits if h.chunk_id == chunk]
+        assert hit.score == pytest.approx(1 / (RRF_K + rank))
+
+
+def test_common_words_of_both_languages_are_not_indexed(db, corpus, q):
+    tenant, document = corpus
+    chunk = add_chunk(db, tenant, document, "The of to what is de o para que não isso", q)
+
+    with psycopg.connect(db.admin) as connection:
+        tsv = connection.execute("SELECT tsv::text FROM chunk WHERE id = %s", (chunk,)).fetchone()[
+            0
+        ]
+
+    assert tsv == ""
+
+
 # --- R-RET-03: evidence check -----------------------------------------------------------------
 
 

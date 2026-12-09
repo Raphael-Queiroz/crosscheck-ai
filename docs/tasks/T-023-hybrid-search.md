@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** in-progress (implementation: the writer answered the spec check by editing the Spec section; build it and fill the Handoff)
+- **Status:** spec-ready (implementation stopped: the owner found that the full-text query of D-023 needs every word of the question; waiting for the owner on the fix)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -36,6 +36,7 @@ Every number comes from the arguments or `Settings`; nothing is hard-coded in `s
 **Acceptance tests.** Committed on the branch by the writer before implementation: `apps/api/tests/test_search.py` (Postgres, except the last three).
 - `test_a_keyword_only_match_is_returned`, `test_a_meaning_only_match_is_returned`, `test_a_chunk_found_by_both_searches_ranks_first_with_the_fused_score`, `test_results_are_capped_at_top_k_and_ordered_by_score`, `test_a_hit_carries_its_document_page_text_and_similarity` — `R-RET-01`, `R-RET-02` mechanism.
 - `test_search_never_leaves_the_tenant`, `test_vector_search_ignores_chunks_of_another_embedding_model`, `test_only_ready_documents_are_searched`, `test_a_query_without_words_falls_back_to_vector_search`, `test_full_text_vector_is_filled_from_the_chunk_text` — filters, migration.
+- `test_a_full_question_finds_the_chunk_that_shares_only_its_rare_words` (English and Portuguese), `test_common_words_of_both_languages_are_not_indexed` — full questions (owner, 2026-12-09).
 - `test_an_empty_tenant_has_no_evidence`, `test_an_off_topic_question_lacks_evidence`, `test_evidence_is_lacking_only_below_the_threshold` — `R-RET-03`.
 - `test_retrieval_settings_have_their_defaults`, `test_retrieval_settings_must_be_positive` — configuration.
 
