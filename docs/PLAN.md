@@ -48,7 +48,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-020 | PDF text extraction and page-bound chunking | R-ING-01, R-ING-02 | no | done | 0 |
 | T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | done | 1 |
 | T-022 | Ingestion worker and document states | R-ING-03..05 | no | done | 0 |
-| T-023 | Hybrid search | R-RET-01..03 | no | todo | 0 |
+| T-023 | Hybrid search | R-RET-01..03 | no | approved | 0 |
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | todo | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | todo | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | todo | 0 |
@@ -64,6 +64,8 @@ Owner decision (2026-12-09) after T-021: `free-openrouter-muse` is not added now
 For T-026 from the T-022 review (minor): the worker loop must catch an exception from `Ingestor.run_once` (a failure while marking a document `failed` leaves it `processing` until the next start), and the `ready`/`failed` updates assume a single worker (they do not check that the status is still `processing`).
 
 Owner rule (2026-12-09), T-022 review finding 5: if a task changes a query in `apps/api/app/ingest.py` and tests in `apps/api/tests/test_ingest_unit.py` break with no change in behavior, delete the ones that repeat what `tests/test_ingest.py` already covers with real Postgres. Do not spend a rework round fixing the fake database.
+
+For T-026 from the T-023 review (minor): a question with a NUL byte makes `search` raise `DataError` in psycopg (PostgreSQL text cannot hold NUL); the messages route rejects or strips NUL when it validates the question.
 
 Input from T-004 for T-021 (done in T-021): only two free answer providers are left (`free-gemini`, `free-groq`) after `free-openrouter` was dropped (D-016). Smoke-test one of the OpenRouter replacement candidates listed in `docs/spec/provider-limits.md`, or another provider, with low reasoning, to add a third free slot. Use `spikes/provider_smoke.py`.
 

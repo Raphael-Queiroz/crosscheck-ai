@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     visitor_token_ttl_hours: int
     chunk_chars: int = 1000
     chunk_overlap: int = 150
+    retrieval_top_k: int = 8
+    retrieval_candidates: int = 30
+    retrieval_rrf_k: int = 60
 
     @field_validator("session_secret", "turnstile_secret")
     @classmethod
@@ -23,7 +26,13 @@ class Settings(BaseSettings):
             raise ValueError("must not be blank")
         return value
 
-    @field_validator("visitor_token_ttl_hours", "chunk_chars")
+    @field_validator(
+        "visitor_token_ttl_hours",
+        "chunk_chars",
+        "retrieval_top_k",
+        "retrieval_candidates",
+        "retrieval_rrf_k",
+    )
     @classmethod
     def positive(cls, value: int) -> int:
         if value <= 0:
