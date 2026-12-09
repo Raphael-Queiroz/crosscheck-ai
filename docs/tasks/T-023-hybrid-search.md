@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** in-progress (implementation, restarted after the D-023 correction: first re-read the corrected Spec; if it raises a question, add it under Spec check and stop without code; otherwise build it and fill the Handoff)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -59,5 +59,58 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
 2. **Ties within each candidate list.** When chunks tie on `ts_rank_cd` or cosine distance (as in `test_results_are_capped_at_top_k_and_ordered_by_score`), should per-list ranks be sequential (`ROW_NUMBER()`, deterministic tie-break on `chunk_id ASC`) or shared (`RANK()`)? Also confirming the final `chunk_id` tie-breaker is ascending (`chunk_id ASC`).
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/migrations/0003_search.sql` — creates `public.english_stop` (`simple` template, `STOPWORDS = english, ACCEPT = false`), `public.portuguese_stop` (`simple` template, `STOPWORDS = portuguese, ACCEPT = false`), and `public.hybrid_search` (`COPY = pg_catalog.simple`) mapping the eight word token types (`asciiword`, `word`, `numword`, `asciihword`, `hword`, `hword_part`, `hword_asciipart`, `hword_numpart`) through `english_stop`, `portuguese_stop`, `pg_catalog.simple`; replaces `chunk.tsv` with a stored generated column `to_tsvector('public.hybrid_search'::regconfig, text)` and adds GIN index `chunk_tsv_gin_idx` (no vector index).
+- `apps/api/app/search.py` — new read-only search module with frozen dataclasses `Hit` and `SearchResult`, `search(connection, tenant_id, *, query, query_vector, embedding_model, top_k, candidates, rrf_k)` and `lacks_evidence(result, min_similarity)`. Calls `set_tenant` and filters `tenant_id`, `d.status = 'ready'`, `c.embedding IS NOT NULL`, and `c.embedding_model = embedding_model` in both candidate lists; builds an OR `tsquery` from PostgreSQL lexemes of `to_tsvector('public.hybrid_search'::regconfig, query)` with `char_length > 1` using `array_to_tsvector(ARRAY[t.lexeme])::text` (never putting visitor text in tsquery syntax, falling back to vector-only when empty); ranks each list with sequential `ROW_NUMBER()` (`chunk_id ASC` tie-break), fuses with `1 / (rrf_k + rank)`, orders by `score DESC`, cosine distance `ASC` (higher similarity first, `NaN` last), `chunk_id ASC`, computes `similarity` for every hit including keyword-only hits, and reports `best_similarity` from the tenant's best searchable chunk (`None` when none exist).
+- `apps/api/app/config.py` — adds `retrieval_top_k = 8`, `retrieval_candidates = 30`, and `retrieval_rrf_k = 60` to `Settings`, validated as positive integers.
+- `.env.example` — adds `RETRIEVAL_TOP_K=`, `RETRIEVAL_CANDIDATES=`, and `RETRIEVAL_RRF_K=` with a comment and no values (`RETRIEVAL_MIN_SIMILARITY` omitted per spec).
+- `apps/api/tests/test_search_unit.py` — 53 pure-Python unit tests (no fake database) covering frozen dataclasses, `lacks_evidence` boundaries/NaN/invalid threshold, `search` argument validation before touching the connection, `Settings` retrieval overrides/negatives, and `.env.example` entries.
+- `apps/api/tests/test_search_db.py` — 14 Postgres tests using the `db` fixture (no fake database) covering `embedding IS NULL` and wrong-`embedding_model` keyword exclusion, keyword-only hit `similarity` outside vector `candidates`, `best_similarity` when `top_k` cuts off the #1 vector chunk, sequential `ROW_NUMBER()` tie-breaks, score and similarity tie-breaks, blank/1-char queries, hostile URL/path/quote queries, autocommit rejection, string `tenant_id`, `Hit.ordinal`/`revision=None`, and `SET TRANSACTION READ ONLY`.
+
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  37 files already formatted
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_search.py tests/test_search_db.py --collect-only` (exit 0):
+  ```
+  ========================= 38 tests collected in 0.30s =========================
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_search_unit.py tests/test_search.py::test_evidence_is_lacking_only_below_the_threshold tests/test_search.py::test_retrieval_settings_have_their_defaults tests/test_search.py::test_retrieval_settings_must_be_positive tests/test_env_example.py tests/test_health.py tests/test_migrate.py tests/test_chunking.py tests/test_chunking_unit.py tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_ingest_unit.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role` (exit 0):
+  ```
+  tests\test_search_unit.py .............................................. [ 13%]
+  .......                                                                  [ 15%]
+  tests\test_search.py .......                                             [ 17%]
+  tests\test_env_example.py .                                              [ 17%]
+  tests\test_health.py ..                                                  [ 17%]
+  tests\test_migrate.py ......................                             [ 24%]
+  tests\test_chunking.py .....................                             [ 30%]
+  tests\test_chunking_unit.py ............................................ [ 42%]
+  ......                                                                   [ 44%]
+  tests\test_golden_check.py .....................................         [ 54%]
+  tests\test_golden_check_unit.py ...............................          [ 63%]
+  tests\test_ingest_unit.py .................................              [ 73%]
+  tests\test_providers.py ...........................................      [ 85%]
+  tests\test_providers_unit.py ........................................... [ 97%]
+  ...                                                                      [ 98%]
+  tests\test_providers_db.py .                                             [ 98%]
+  tests\test_isolation.py .....                                            [100%]
+
+  ======================= 352 passed, 2 warnings in 3.35s =======================
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- Headless sandbox mode cannot read `.env` (`os error 5`) or reach Docker/Postgres, so the database test suite (`uv run --env-file ../../.env pytest`, including `tests/test_search.py`, `tests/test_search_db.py`, `tests/test_schema.py`, `tests/test_isolation.py`, and `tests/test_ingest.py`) could not be run in this session and is left for the reviewer to verify against Postgres 18.
+- Please verify `0003_search.sql` under `SET LOCAL ROLE owner` (`CREATE TEXT SEARCH DICTIONARY/CONFIGURATION`, `ALTER MAPPING`, stored generated `tsv` column, and GIN index) and the `query_tsq` / RRF query in `app/search.py` against Postgres 18.
+- `tests/test_search.py:285` emits a Python `SyntaxWarning: invalid escape sequence '\ '` because the test string is not a raw string; left untouched per `AGENTS.md` section 4 (do not edit acceptance tests).
+- No acceptance tests, `app/ingest.py`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-023-hybrid-search` for the orchestrator to commit.
 
 ## Review (reviewer)
