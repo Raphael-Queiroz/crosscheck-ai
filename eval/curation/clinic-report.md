@@ -10,7 +10,7 @@ No answer from the system was used. The golden set freezes at the end of M1 (`R-
 
 ## 1. Corpus
 
-Clínica Serra Clara is fictional. It is an outpatient clinic in a fictional town. Every name, phone number, health plan and domain in the documents is invented; the domains end in `.example`. The independent review found two of the first health-plan names were real Brazilian brands; all four plan names are now invented from the fictional town (Quaresmeira Saúde, Jardim Serrano Assistência, Coopermédica Serrana, Bem Viver Empresarial). The documents are in Portuguese (Brazil), revision 2026-11. They describe how the clinic works and never give medical advice: no medicine, symptom triage, diagnosis or treatment. A question about medicines is therefore the showcase's example of a refusal (`ui-brief`, section 1).
+Clínica Serra Clara is fictional. It is an outpatient clinic in a fictional town. Every name, phone number, health plan and domain in the documents is invented; the domains end in `.example`. The independent review found two of the first health-plan names were real Brazilian brands; all four plan names are now invented (Quaresmeira Saúde, Jardim Serrano Assistência and Coopermédica Serrana take their names from the fictional town; Bem Viver Empresarial is a corporate plan), and a web search in round 2 found no real health plan with these names. The documents are in Portuguese (Brazil), revision 2026-11. They describe how the clinic works and never give medical advice: no medicine, symptom triage, diagnosis or treatment. A question about medicines is therefore the showcase's example of a refusal (`ui-brief`, section 1).
 
 | Slug | Title | Pages | Owns |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Total: 33 pages.
 
 **Consistency.** The curator wrote a fact sheet first: hours, prices, deadlines, contacts and rules. Every writer had to use it, and each fact has one owning document; the other documents name that document instead of repeating the value.
 
-An audit read all five documents and found no contradictions. It did find six tensions, places where two passages could lead to different answers:
+The curator's audit read all five documents and found no contradictions; the independent review later found two (section 6). The audit did find six tensions, places where two passages could lead to different answers:
 - Four were fixed in the sources:
   - the reception hands over printed results but cannot read them: they now go in a sealed envelope;
   - how a private teleconsulta is paid: it is now through the patient portal, before the visit (not by a link, which the privacy document says the clinic never sends);
@@ -116,4 +116,4 @@ AGY reviewed every item from the page files alone, in a session that had not see
 
 The judges should also allow for two nuances: `cl-conv-02` has an extra company-name rule for one plan, and `cl-exam-08` notes that less common lab exams may take longer.
 
-**Round 2:** pending.
+**Round 2: approved.** AGY re-read every item, the rework and the rebuilt pages, and found no blocker or major. Its minor notes were this report's wording (now fixed). Two copy details it found do not affect any item: the payment list still names Pix by QR code at the reception (true for visits in person), and the portal password is created at the first visit in person.
