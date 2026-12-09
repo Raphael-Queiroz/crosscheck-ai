@@ -1,6 +1,6 @@
 # T-022 — Ingestion worker and document states
 
-- **Status:** in-progress (spec check)
+- **Status:** in-progress (implementation: the writer answered the spec check by editing the Spec section; build it and fill the Handoff)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -18,23 +18,23 @@
 - `R-ING-05`
 
 **Read first.**
-- `docs/spec/architecture.md`: section 3 (data model, roles: the worker uses the `maintenance` role), the "Ingestion" paragraph, section 9 (`CHUNK_CHARS`, `CHUNK_OVERLAP`, `DATA_DIR`, `EMBED_MODEL`).
-- `apps/api/app/chunking.py` (`chunk_document`, `NoTextError`), `apps/api/app/pdf.py` (`extract_pages`).
+- `docs/spec/architecture.md`: section 3 (data model), section 4 (database roles: the worker uses `maintenance` only to find work and processes each document with the `app` role inside its tenant), the "Ingestion" paragraph, section 9 (`CHUNK_CHARS`, `CHUNK_OVERLAP`, `DATABASE_URL`, `DATABASE_URL_MAINTENANCE`, `EMBED_MODEL`).
+- `apps/api/app/chunking.py` (`chunk_pages`, `NoTextError`), `apps/api/app/pdf.py` (`extract_pages`), `apps/api/app/tenancy.py` (`set_tenant`).
 - `apps/api/app/providers.py`: `ProviderLayer.embed_documents(texts) -> list[list[float]]` (paid key, batched), and the exceptions `LimitReached` and `ProviderError`.
 - `apps/api/app/migrations/0001_initial.sql`: tables `document` and `chunk`.
 
-**What to build.** A new module `apps/api/app/ingest.py`. No migration, no new dependency, no new configuration key.
+**What to build.** A new module `apps/api/app/ingest.py`. No migration, no new dependency, no new configuration key (`DATA_DIR` stays a parameter in this task; `DATABASE_URL_MAINTENANCE` already exists in section 9 and is only added to `.env.example`).
 
 1. `DocumentMeta`: a frozen dataclass with `title: str` and the optional `source_url`, `revision`, `effective_date: date`, `language` (all default `None`).
-2. `add_document(conninfo, data_dir, tenant_id, pdf_path, meta) -> uuid.UUID`:
+2. `add_document(conninfo, data_dir, tenant_id, pdf_path, meta) -> uuid.UUID` (the seed calls it with the `maintenance` role; it calls `set_tenant` in its transaction so it also works with the `app` role):
    - inserts one `document` row with `source_type = 'pdf'`, the metadata, `sha256` (hex SHA-256 of the file bytes) and `status = 'pending'`;
    - copies the file to `<data_dir>/<tenant_id>/<document_id>.pdf`, creating the folder;
    - stores `file_path` relative to `data_dir`, with forward slashes: `<tenant_id>/<document_id>.pdf`;
    - the row and the file exist together: if the copy fails, the row is not committed.
-3. `Ingestor(conninfo, *, data_dir, embed, embedding_model, chunk_chars, chunk_overlap)`. `embed` is any callable `list[str] -> list[list[float]]` (in production `ProviderLayer.embed_documents`).
+3. `Ingestor(maintenance_conninfo, app_conninfo, *, data_dir, embed, embedding_model, chunk_chars, chunk_overlap)`. Following architecture section 4, `claim_next` and `recover_interrupted` use `maintenance_conninfo`; everything else (reading the document row, writing chunks, setting `ready` or `failed`) uses `app_conninfo` inside a transaction scoped with `set_tenant` to the document's tenant. `embed` is any callable `list[str] -> list[list[float]]` (in production `ProviderLayer.embed_documents`).
    - `claim_next() -> uuid.UUID | None`: in one short transaction, takes the oldest `pending` document (`created_at`, then `id`) with `FOR UPDATE SKIP LOCKED`, sets it to `processing`, commits, returns its id. Two concurrent calls never return the same document.
    - `run_once() -> bool`: claims one document and processes it; returns `False` when nothing was pending, else `True` (also when the document failed).
-   - Processing reads the file, chunks it with `chunk_document`, embeds every chunk text in chunk order with one call to `embed`, then in one transaction deletes any existing chunks of that document, inserts the new chunks (`tenant_id`, `document_id`, `page`, `ordinal`, `text`, `embedding`, `embedding_model`) and sets the document to `ready` with `page_count` (pages extracted) and `char_count` (sum of the lengths of the extracted page texts), `failure_reason = NULL`. The embedding call happens outside any open transaction.
+   - Processing calls `extract_pages` once, raises `NoTextError` when no page has text (the same check as `chunk_document`), takes `page_count` and `char_count` from those pages, chunks them with `chunk_pages`, embeds every chunk text in chunk order with one call to `embed`, then in one transaction deletes any existing chunks of that document, inserts the new chunks (`tenant_id`, `document_id`, `page`, `ordinal`, `text`, `embedding`, `embedding_model`) and sets the document to `ready` with `page_count` (pages extracted) and `char_count` (sum of the lengths of the extracted page texts), `failure_reason = NULL`. The embedding call happens outside any open transaction.
    - Failures set `status = 'failed'` and `failure_reason`, and store no chunk:
 
      | Cause | `failure_reason` |
@@ -45,10 +45,10 @@
      | the stored file does not exist | `file_missing` |
      | any other exception | `internal_error` (logged with the document id, never re-raised, so the worker goes on) |
    - `recover_interrupted() -> int`: sets every `processing` document back to `pending` and returns how many. It is meant to run once when the single worker starts, before its loop (`R-ING-04`: a document left in `processing` by a killed worker is picked up again).
-4. `reembed_tenant(conninfo, tenant_id, embed, embedding_model) -> int`: embeds the text of every chunk of the tenant (one call to `embed`, ordered by document and ordinal) and, in one transaction, writes the new vectors and `embedding_model`; returns the number of chunks. If `embed` raises, no chunk changes and the exception propagates.
-5. A command `uv run python -m app.ingest reembed <tenant-slug>`: loads `Settings` and `ProviderSettings`, builds a `ProviderLayer` with `PgUsageStore`, resolves the tenant by slug through the `maintenance` role, and calls `reembed_tenant` with `embed_documents` and `EMBED_MODEL`; prints only the number of chunks re-embedded. Add its row to `AGENTS.md` section 8. Add a unit test for the argument handling (unknown slug exits non-zero with a message, no provider call); do not call a real provider.
+4. `reembed_tenant(app_conninfo, tenant_id, embed, embedding_model) -> int`: inside transactions scoped with `set_tenant` to that tenant, embeds the text of every chunk of the tenant (one call to `embed`, ordered by document and ordinal) and, in one transaction, writes the new vectors and `embedding_model`; returns the number of chunks. If `embed` raises, no chunk changes and the exception propagates.
+5. A command `uv run python -m app.ingest reembed <tenant-slug>`: loads `ProviderSettings` only (not `Settings`), reads `DATABASE_URL` and `DATABASE_URL_MAINTENANCE` from the environment, builds a `ProviderLayer` with a `PgUsageStore` on the `app` connection, resolves the tenant by slug through the `maintenance` role, and calls `reembed_tenant` on the `app` connection with `embed_documents` and `EMBED_MODEL`; add `DATABASE_URL_MAINTENANCE=` with a comment to `.env.example`; prints only the number of chunks re-embedded. Add its row to `AGENTS.md` section 8. Add a unit test for the argument handling (unknown slug exits non-zero with a message, no provider call); do not call a real provider.
 
-All database work uses the `conninfo` it is given (the `maintenance` role in production, which bypasses row-level security); every insert of a chunk sets the document's own `tenant_id`.
+Every insert of a chunk sets the document's own `tenant_id`. `ingest.py` is the worker module, so it is allowed to read the maintenance credentials (`R-TEN-05`): the writer added it to `CREDENTIAL_READERS` in `tests/test_isolation.py`.
 
 **Acceptance tests.** Committed on the branch by the writer before implementation: `apps/api/tests/test_ingest.py` (Postgres).
 - `test_add_document_copies_the_file_and_records_metadata_and_hash`, `test_file_path_is_relative_to_the_data_directory` — `R-ING-03`.
@@ -69,6 +69,16 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
 - Any paid call. Tests use a fake `embed`.
 
 ## Spec check (implementer, before any code)
+
+1. **`R-TEN-05` static test in `apps/api/tests/test_isolation.py:22-23, 301-311` blocks `apps/api/app/ingest.py` from reading maintenance credentials.** `CREDENTIAL_READERS` is currently `{"migrate.py"}`, and `test_only_the_migration_command_reads_admin_or_maintenance_credentials` fails if any other `.py` file under `apps/api/app/` contains `"DATABASE_URL_ADMIN"`, `"DATABASE_URL_MAINTENANCE"`, or `"MAINTENANCE_DB_PASSWORD"`. Item 5 requires `python -m app.ingest reembed <tenant-slug>` to resolve the tenant through the `maintenance` role, so `ingest.py` cannot read `DATABASE_URL_MAINTENANCE` (or `MAINTENANCE_DB_PASSWORD`) without failing that test. Because `AGENTS.md` section 4 forbids editing acceptance tests, please update `CREDENTIAL_READERS` in `apps/api/tests/test_isolation.py` to allow `"ingest.py"` (matching `R-TEN-05`: "Only the background worker and the seed command do"), or specify how `reembed` should obtain the maintenance `conninfo` without failing that test.
+2. **CLI environment variables and `Settings` usage for `reembed` (item 5 vs line 26, `apps/api/app/config.py`, `.env.example`).**
+   - **Maintenance connection env var:** `docs/spec/architecture.md` section 9 names `DATABASE_URL_MAINTENANCE`, but `.env.example` does not currently list it (only `DATABASE_URL`, `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, and `MAINTENANCE_DB_PASSWORD`). Should `reembed` read `DATABASE_URL_MAINTENANCE` directly (and should `.env.example` add `DATABASE_URL_MAINTENANCE=` per `R-OPS-04`), or build the maintenance URL from `DATABASE_URL` / `DATABASE_URL_ADMIN` + `MAINTENANCE_DB_PASSWORD`?
+   - **Loading `Settings`:** `app.config.Settings` (`apps/api/app/config.py:8-17`) holds only `database_url`, `session_secret`, `turnstile_secret`, `visitor_token_ttl_hours`, `chunk_chars`, and `chunk_overlap`, and `tests/test_isolation.py:295-298` forbids it from holding admin or maintenance credentials. `ProviderSettings` already carries `embed_model`. Loading `Settings()` in `reembed` would require unrelated API variables (`SESSION_SECRET`, `TURNSTILE_SECRET`, `VISITOR_TOKEN_TTL_HOURS`, `DATABASE_URL`) just to re-embed a tenant. Should `reembed` load only `ProviderSettings` plus the maintenance connection (passing that maintenance `conninfo` to `PgUsageStore` as well, consistent with line 51: "All database work uses the `conninfo` it is given"), or is `PgUsageStore` intended to connect via `Settings().database_url`?
+   - **`DATA_DIR`:** "Read first" cites `DATA_DIR` from architecture section 9, which is not yet in `Settings` or `.env.example`. Assuming `DATA_DIR` stays a parameter to `add_document` and `Ingestor` and is not added to `Settings` or `.env.example` in T-022 (per line 26, "no new configuration key", and Out of scope).
+3. **Contradiction between `docs/spec/architecture.md` section 4 (`:62`) and T-022 (`:34, :51`) / `apps/api/tests/test_ingest.py:78` on the worker's database role.** `docs/spec/architecture.md:62` (section 4, "Database roles"; line 21 of T-022 cites section 3) says: *"The worker uses `maintenance` only to find work. It processes each document inside that document's tenant context with the `app` role."* In contrast, T-022 (`:34`, `:51`) and `apps/api/tests/test_ingest.py:78` pass only one `conninfo` (`db.maintenance`) to `Ingestor` and specify that all database work uses that `conninfo` (`maintenance` role, bypassing RLS). Under `AGENTS.md` section 1, `architecture.md` outranks the task file (and amending it requires a `docs/decisions.md` entry per `architecture.md:3`). Please confirm whether T-022 stays single-`conninfo` (`maintenance` throughout, with a decision/architecture update by the writer) or whether `Ingestor` and `tests/test_ingest.py` should take both `maintenance` and `app` connections and process each document under `app.tenancy.set_tenant` with the `app` role.
+4. **Avoiding double PDF extraction in `Ingestor` (`chunk_document` vs `extract_pages` + `chunk_pages`, item 3, line 37).** Item 3 says *"Processing reads the file, chunks it with `chunk_document`, ... and sets the document to `ready` with `page_count` (pages extracted) and `char_count` (sum of the lengths of the extracted page texts)"*. `app.chunking.chunk_document(path, ...)` (`apps/api/app/chunking.py:105-111`) calls `extract_pages(path)` internally and returns only `list[Chunk]`, discarding `pages`, so neither `page_count` (e.g., with trailing blank pages) nor `char_count` (raw extracted length before stripping and overlap) can be derived from `list[Chunk]` alone. Calling both `chunk_document` and `extract_pages` would parse every PDF twice (about 70 s instead of 35 s on the 698-page FAA handbook, `docs/PLAN.md:60`). Please confirm `Ingestor` may call `extract_pages(path)` once, check `not any(page.strip() for page in pages)` to raise `NoTextError` (same check as `chunk_document`), compute `page_count` and `char_count` from `pages`, and then call `chunk_pages(pages, chunk_chars, chunk_overlap)`.
+
+No other questions.
 
 ## Handoff (implementer)
 

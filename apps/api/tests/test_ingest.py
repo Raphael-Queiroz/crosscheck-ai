@@ -76,6 +76,7 @@ def data_dir(tmp_path):
 def ingestor(db, data_dir, embedder, model="embed-v1"):
     return Ingestor(
         db.maintenance,
+        db.app,
         data_dir=data_dir,
         embed=embedder,
         embedding_model=model,
@@ -329,7 +330,7 @@ def test_reembedding_a_tenant_leaves_no_chunk_with_the_old_model(db, data_dir, t
         pass
     new_embedder = FakeEmbedder(db.embed_dim)
 
-    count = reembed_tenant(db.maintenance, tenant_a, new_embedder, "new-model")
+    count = reembed_tenant(db.app, tenant_a, new_embedder, "new-model")
 
     a_models = {c[4] for c in chunk_rows(db, doc_a)}
     b_models = {c[4] for c in chunk_rows(db, doc_b)}
@@ -347,8 +348,6 @@ def test_failed_reembedding_keeps_every_old_vector(db, data_dir, tenant, tmp_pat
     worker.run_once()
 
     with pytest.raises(ProviderError):
-        reembed_tenant(
-            db.maintenance, tenant, FakeEmbedder(db.embed_dim, error=ProviderError("x")), "new"
-        )
+        reembed_tenant(db.app, tenant, FakeEmbedder(db.embed_dim, error=ProviderError("x")), "new")
 
     assert {c[4] for c in chunk_rows(db, document_id)} == {"old-model"}
