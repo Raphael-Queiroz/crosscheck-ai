@@ -1,12 +1,12 @@
 # T-011 — Row-level security and isolation tests
 
-- **Status:** ready-for-review
+- **Status:** changes-requested
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
 - **Reviewer:** AGY
 - **Branch:** `feat/T-011-row-level-security`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 - **Depends on:** T-010
 
 ## Spec (writer)
@@ -107,3 +107,53 @@ FAILED tests/test_isolation.py::test_row_level_security_is_enabled_and_forced_on
 - Reviewer, please look first at: the `owner_resolves_keys` policy (does it widen anything for `app`?), `resolve_tenant` (definer rights, `search_path`, expired sandboxes), and `set_tenant` (no string formatting into SQL).
 
 ## Review (reviewer)
+
+Round 1, on commit `7420d5b`.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-TEN-01` | fail (pending DB run) | Code matches: `apps/api/app/migrations/0002_row_level_security.sql:7-27` enables and forces RLS on all five tenant tables (`tenant`, `document`, `chunk`, `conversation`, `message`) with `USING` and `WITH CHECK` policies; `apps/api/app/tenancy.py:6-11` validates UUID, refuses autocommit, and uses bound parameter `set_config('app.tenant_id', %s, true)`. `owner_resolves_keys` (`0002_row_level_security.sql:30`) is `FOR SELECT TO owner` only (`owner` is `NOLOGIN`, `app` is not a member of `owner`), so it does not widen `app` access. Database tests could not run in headless mode (see below). |
+| `R-TEN-02` | fail (pending DB run) | Code matches: `current_tenant_id()` (`0002_row_level_security.sql:3-5`) uses `nullif(current_setting('app.tenant_id', true), '')::uuid` so unset and post-`SET LOCAL` empty values yield `NULL` and match zero rows; `app` does not own tables and has `NOBYPASSRLS`. Database tests (`test_no_tenant_context_sees_no_rows`, `test_tenant_context_ends_with_the_transaction`) could not run in headless mode. |
+| `R-TEN-03` (SQL part) | fail | SQL isolates sandboxes identically to showcases (`0002_row_level_security.sql:18-27`) and `resolve_tenant` filters `expires_at IS NULL OR expires_at > now()` (`:37`); out-of-scope API/file-URL gap is logged in `docs/PLAN.md:35`. Fails on major finding 1 (the `expires_at > now()` active-sandbox branch of `resolve_tenant` has no test) and pending DB test execution. |
+| `R-TEN-05` | pass | `apps/api/app/config.py:6-10` holds only `database_url`; no request-path module reads admin/maintenance credentials; `docker-compose.yml:30-35` passes only the `app`-role URL to `api`; `test_settings_hold_no_admin_or_maintenance_credentials` and `test_only_the_migration_command_reads_admin_or_maintenance_credentials` passed locally. |
+| `R-TEN-06` | fail (pending DB run) | `.github/workflows/ci.yml:17-62` runs `uv run pytest` against `pgvector/pgvector:0.8.7-pg18` in job `API`, which collects `tests/test_isolation.py`. Catalog and behavior tests (`test_isolation.py:144-243`) will catch dropped policies or disabled/unforced RLS, but the live DB suite and policy-removal drill could not run in headless mode. |
+| Architecture §3 (`resolve_tenant`) | fail | SQL implementation (`0002_row_level_security.sql:32-41`) is sound: created under `SET LOCAL ROLE owner` (`migrate.py:139`), `STABLE SECURITY DEFINER`, `SET search_path = public, pg_temp` (`pg_catalog` implicit first, `pg_temp` last), parameter `key` avoids shadowing column `public_key`, `REVOKE EXECUTE ... FROM PUBLIC`, `GRANT EXECUTE ... TO app`. Fails on major findings 1 and 2 (missing tests for active-sandbox resolution and for definer ownership, `search_path`, and `PUBLIC` execute revocation) plus pending DB run. |
+| Spec item 3 (`migrate()` role guard) | pass | `apps/api/app/migrate.py:13,100-102` rejects `app`, `owner`, `maintenance` before connecting via `conninfo_to_dict(admin_url).get("user")`; all 3 parametrized `test_migrate_refuses_an_admin_url_that_uses_an_application_role` tests passed locally. |
+
+**Diff hygiene.** Checked `git diff main...HEAD`: no unrelated changes, no secrets, no new dependencies (`pyproject.toml` and `uv.lock` untouched), no hard-coded limits, no HTML rendering.
+
+**Commands run by the reviewer.**
+```
+repo root> uv run --directory apps/api ruff check .
+All checks passed!
+
+repo root> uv run --directory apps/api ruff format --check .
+13 files already formatted
+
+repo root> uv run --directory apps/api pytest tests/test_env_example.py tests/test_health.py tests/test_migrate.py -q
+25 passed, 1 warning in 0.46s
+
+repo root> uv run --directory apps/api pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials PASSED [ 20%]
+tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials PASSED [ 40%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[app] PASSED [ 60%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[owner] PASSED [ 80%]
+tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role[maintenance] PASSED [100%]
+5 passed, 40 deselected in 0.17s
+
+repo root> uv run --directory apps/api pytest -q
+30 passed, 1 warning, 53 errors in 1.37s
+(all 53 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM)
+```
+
+**Checks not run by the reviewer (headless mode).** AGY cannot start Postgres or read `.env` in this sandbox. For Round 2, the orchestrator should run these against a real `pgvector/pgvector:0.8.7-pg18` instance and paste the output in this Review section for AGY to judge:
+1. Full `uv run pytest` (all existing DB tests in `tests/test_isolation.py` and `tests/test_schema.py` plus the rework tests below).
+2. The `R-TEN-06` drill (remove a policy / disable RLS in `0002_row_level_security.sql`, confirm `uv run pytest tests/test_isolation.py` fails, restore and confirm it passes).
+
+**Findings.**
+- `major` — Untested `expires_at > now()` branch in `resolve_tenant` (`apps/api/app/migrations/0002_row_level_security.sql:37`, `apps/api/tests/test_isolation.py:247-272`). `test_resolve_tenant_returns_only_the_id_for_a_public_key` tests a showcase (`expires_at IS NULL`) and `test_resolve_tenant_returns_null_for_an_expired_sandbox` expires `seeded["x"]` before calling `resolve_tenant`. No test calls `resolve_tenant` on an active, unexpired sandbox (`expires_at > now()`): dropping `OR expires_at > now()` would leave every test green while breaking all free trials. Rework: add a test (without editing or weakening any existing acceptance test) verifying `resolve_tenant` returns the tenant id for an unexpired sandbox.
+- `major` — Missing catalog and privilege tests for `resolve_tenant`'s `SECURITY DEFINER` hardening (`apps/api/app/migrations/0002_row_level_security.sql:32-41`, `apps/api/tests/test_isolation.py:274-282`). `test_resolve_tenant_is_the_only_definer_function` checks `prosecdef`, but no test asserts that `resolve_tenant` is owned by `owner` (not a superuser), pins `search_path` (`pg_proc.proconfig` sets `search_path` to `public, pg_temp`), revokes `EXECUTE` from `PUBLIC` (`has_function_privilege('public', 'resolve_tenant(text)', 'EXECUTE')` is `False`), and grants `EXECUTE` to `app` (`True`). Deleting `SET search_path` or `REVOKE EXECUTE ... FROM PUBLIC` currently passes every test. Rework: add a test asserting those properties on `resolve_tenant`.
+- `minor` — `migrate()` admin-role guard only checks `conninfo_to_dict(admin_url).get("user")` (`apps/api/app/migrate.py:100-102`). If `admin_url` omits `user` and `PGUSER` is set to `app`, `owner`, or `maintenance`, `conninfo_to_dict` returns `None` and bypasses the pre-connect guard. Falling back to `os.environ.get("PGUSER")` (or also checking `conn.info.user` right after connecting) closes that edge case.
+- `minor` — `set_tenant` tests (`apps/api/tests/test_isolation.py:217-226`) never pass a valid UUID `str` (all valid calls pass `uuid.UUID`, though `tenancy.py:8` parses via `str()` either way), and no test explicitly asserts that `INSERT` with no tenant context raises `InsufficientPrivilege`.
+
+**Verdict.** changes-requested
