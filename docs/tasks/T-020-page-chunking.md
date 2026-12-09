@@ -1,6 +1,6 @@
 # T-020 — PDF text extraction and page-bound chunking
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -121,3 +121,67 @@ None.
 - No acceptance tests, `app/pdf.py`, `app/text.py`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-020-page-chunking` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+Reviewed on 2026-12-09 from `git diff main...HEAD` (commits `590b4cb`, `eb8cd5a`, `fd1bc38`), in a new session.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ING-01` | pass | `apps/api/app/chunking.py:108` extracts with the existing `extract_pages` (page by page, unchanged `app/pdf.py`); `chunking.py:109-110` raises `NoTextError` when no page has non-whitespace text; `chunking.py:19` sets `reason = "no_text"`. `tests/test_chunking.py:36` (image-only PDF from `write_image_pdf`), the whitespace-only and some-pages-with-text tests pass. |
+| `R-ING-02` | pass | `chunking.py:47` splits each page's text on its own, `chunking.py:99-101` numbers pages with `enumerate(pages, start=1)` (empty pages keep their number, they just add no chunk) and assigns `ordinal=len(chunks)` (consecutive from 0). Every chunk is a slice of the stripped page (`chunking.py:58,71,78`). `tests/test_chunking.py:63`, `:74`, `:83` pass. Reviewer property check (below): 7,000 random documents, 5.3 million chunks, 0 violations; real PDFs: every chunk's text is on its page. |
+
+**Commands run by the reviewer.** From `apps/api`, Postgres up (`01-crosscheck-ai-db-1`, healthy).
+
+`uv run ruff check .`
+```
+All checks passed!
+```
+
+`uv run ruff format --check .`
+```
+25 files already formatted
+```
+
+`uv run --env-file ../../.env pytest`
+```
+tests\test_chunking.py .....................                             [  7%]
+tests\test_chunking_unit.py ............................................ [ 22%]
+......                                                                   [ 24%]
+tests\test_env_example.py .                                              [ 24%]
+tests\test_golden_check.py .....................................         [ 37%]
+tests\test_golden_check_unit.py ...............................          [ 47%]
+tests\test_health.py ..                                                  [ 48%]
+tests\test_isolation.py ................................................ [ 64%]
+..                                                                       [ 65%]
+tests\test_migrate.py ......................                             [ 73%]
+tests\test_schema.py .............                                       [ 77%]
+tests\test_visitors.py ................................................. [ 94%]
+.................                                                        [100%]
+======================= 293 passed, 1 warning in 7.54s ========================
+```
+(The warning is an `opentelemetry` deprecation inside FastAPI, not from this task.)
+
+Randomized property check (throwaway script outside the repo; it re-runs `_split_page` with the slice offsets recorded and compares them with the real output). Pages mix short words, whitespace-free tokens up to 300 characters, runs of spaces, tabs, newlines, NBSP and blank pages; `chunk_chars` in {1, 2, 3, 5, 8, 13, 20, 40, 64, 100, 1000}, `chunk_overlap` random in `[0, chunk_chars)`. Checked: ordinals 0..n-1 in page order; blank pages give no chunk; each chunk is non-empty, stripped, at most `chunk_chars`, equal to `page[a:b]`; starts strictly increase; every word of every page is covered; no gap with text between consecutive chunks; a chunk ends inside a word only when it is a hard cut (exactly `chunk_chars`, no whitespace); a chunk starts inside a word only right after such a hard cut; the next start is never before `previous end - chunk_overlap`; no chunk is contained in the previous one.
+```
+{'cases': 2000, 'chunks': 1488237, 'midword_start': 1270226, 'midword_start_bad': 0, 'redundant': 0, 'overlap_short': 0}
+0 failures
+{'cases': 2000, 'chunks': 1520267, 'midword_start': 1302022, 'midword_start_bad': 0, 'redundant': 0, 'overlap_short': 0}
+0 failures
+{'cases': 2000, 'chunks': 1527867, 'midword_start': 1309526, 'midword_start_bad': 0, 'redundant': 0, 'overlap_short': 0}
+0 failures
+```
+Prose only, 1000/150: overlap between consecutive chunks min 138, max 150, mean 146; chunk length 988 to 1000.
+
+Real PDFs with `chunk_document(path, 1000, 150)`:
+```
+ac-43-9d.pdf pages=24 empty=0 pages_with_chunks=24 chunks=84 bad=0 lost_words=0 extract=0.6s total=0.7s
+ac-43-13-1b-chg1.pdf pages=756 empty=0 pages_with_chunks=756 chunks=1919 bad=0 lost_words=0 extract=11.9s total=12.0s
+teleconsulta.pdf pages=5 empty=0 pages_with_chunks=5 chunks=10 bad=0 lost_words=0 extract=0.0s total=0.0s
+```
+
+What the diff does not contain: no change to `app/pdf.py`, `app/text.py`, `docs/spec/*` or `docs/decisions.md`; `tests/test_chunking.py` changed only in the writer's commit `eb8cd5a` (import moved, spec check 1), not in the implementer's commit `fd1bc38`; no new dependency (`pyproject.toml` and `uv.lock` untouched); no secret (`.env.example` adds `CHUNK_CHARS=` and `CHUNK_OVERLAP=` without values); no hard-coded size in `chunking.py` (sizes are parameters; the only numbers are the `Settings` defaults 1000 and 150 in `config.py:15-16`, equal to architecture section 9, as the spec asked).
+
+**Findings.**
+- `minor` — `docs/PLAN.md:64-69`: two items unrelated to T-020 (the pending investigation of AGY permissions in the T-013 review, and the M2 paid-spending log) came in with the writer's commit `590b4cb`, so they ride on this branch. Not the implementer's change; name them in the pull request body or move them to a `docs/` commit.
+- `minor` — `apps/api/app/chunking.py:72`: inside a whitespace-free token a hard cut advances only `chunk_chars - chunk_overlap` characters, so with an overlap close to `chunk_chars` (allowed by the spec, up to `chunk_chars - 1`) a long token yields many almost identical chunks. With the defaults (advance 850) this does not matter; no change asked.
+
+**Verdict.** approved
