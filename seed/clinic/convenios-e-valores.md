@@ -8,7 +8,7 @@ Este documento reúne as regras de cobrança da Clínica Serra Clara: os planos 
 
 ## Planos de saúde aceitos
 
-A clínica tem convênio com quatro planos de saúde: Plano Vale Saúde, Amparo Saúde, Coopermédica Serrana e Bem Viver Empresarial.
+A clínica tem convênio com quatro planos de saúde: Quaresmeira Saúde, Jardim Serrano Assistência, Coopermédica Serrana e Bem Viver Empresarial.
 
 O convênio vale para todas as especialidades e exames realizados na clínica, desde que o seu plano cubra o procedimento. A cobertura de cada procedimento é definida pelo contrato entre você e o seu plano, não pela clínica.
 
@@ -36,7 +36,7 @@ Antes de cada atendimento, a recepção consulta o sistema do plano para confirm
 
 ## Guia autorizada para exames
 
-Exames de imagem e exames cardiológicos (ultrassonografia, ecocardiograma, teste ergométrico, Holter 24h e MAPA 24h) só são feitos pelo plano com guia autorizada. A autorização é pedida por você ao seu plano, pelo aplicativo ou pela central do plano, com o pedido médico em mãos.
+Exames de imagem e exames cardiológicos (ultrassonografia, eletrocardiograma, ecocardiograma, teste ergométrico, Holter 24h e MAPA 24h) só são feitos pelo plano com guia autorizada. A autorização é pedida por você ao seu plano, pelo aplicativo ou pela central do plano, com o pedido médico em mãos.
 
 - A guia autorizada tem validade de 30 dias a partir da data de autorização, salvo regra diferente do seu plano.
 - A guia precisa trazer o nome do exame exatamente como será realizado.
@@ -48,7 +48,7 @@ Pacientes do Bem Viver Empresarial devem informar também o nome da empresa cont
 
 ## O que o plano não cobre
 
-Itens fora da cobertura do seu plano, como segunda via de documentos ou procedimentos não previstos no contrato, são cobrados pela tabela particular. A recepção avisa antes de realizar qualquer item que será cobrado à parte.
+Itens fora da cobertura do seu plano, como procedimentos não previstos no contrato, são cobrados pela tabela particular. A recepção avisa antes de realizar qualquer item que será cobrado à parte.
 
 <!-- page -->
 
@@ -87,7 +87,7 @@ Para pacientes dos quatro planos conveniados, não há cobrança na clínica pel
 
 ## Formas de pagamento
 
-O atendimento particular é pago na recepção, antes da consulta ou do exame. Na teleconsulta particular, o pagamento também é feito antes da consulta, por Pix ou cartão de crédito, em um link enviado por e-mail. A clínica aceita:
+O atendimento particular é pago na recepção, antes da consulta ou do exame. Na teleconsulta particular, o pagamento também é feito antes da consulta, por Pix ou cartão de crédito, no portal do paciente. A clínica aceita:
 
 - Pix, com QR Code apresentado na recepção;
 - cartão de débito;
@@ -120,7 +120,7 @@ Se um atendimento já pago for cancelado pela clínica, o valor é devolvido pel
 
 ## Recibos
 
-Todo atendimento particular gera um recibo, entregue impresso na recepção logo após o pagamento. O recibo traz:
+Todo atendimento particular gera um recibo, entregue impresso na recepção logo após o pagamento; na teleconsulta, o recibo fica disponível no portal do paciente. O recibo traz:
 
 - nome completo e CPF do paciente;
 - data do atendimento e descrição do serviço;

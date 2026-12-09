@@ -10,7 +10,7 @@ No answer from the system was used. The golden set freezes at the end of M1 (`R-
 
 ## 1. Corpus
 
-Clínica Serra Clara is fictional. It is an outpatient clinic in a fictional town. Every name, phone number, health plan and domain in the documents is invented; the domains end in `.example`. The documents are in Portuguese (Brazil), revision 2026-11. They describe how the clinic works and never give medical advice: no medicine, symptom triage, diagnosis or treatment. A question about medicines is therefore the showcase's example of a refusal (`ui-brief`, section 1).
+Clínica Serra Clara is fictional. It is an outpatient clinic in a fictional town. Every name, phone number, health plan and domain in the documents is invented; the domains end in `.example`. The independent review found two of the first health-plan names were real Brazilian brands; all four plan names are now invented from the fictional town (Quaresmeira Saúde, Jardim Serrano Assistência, Coopermédica Serrana, Bem Viver Empresarial). The documents are in Portuguese (Brazil), revision 2026-11. They describe how the clinic works and never give medical advice: no medicine, symptom triage, diagnosis or treatment. A question about medicines is therefore the showcase's example of a refusal (`ui-brief`, section 1).
 
 | Slug | Title | Pages | Owns |
 |---|---|---|---|
@@ -27,7 +27,7 @@ Total: 33 pages.
 An audit read all five documents and found no contradictions. It did find six tensions, places where two passages could lead to different answers:
 - Four were fixed in the sources:
   - the reception hands over printed results but cannot read them: they now go in a sealed envelope;
-  - how a private teleconsulta is paid: it is now by link, before the visit;
+  - how a private teleconsulta is paid: it is now through the patient portal, before the visit (not by a link, which the privacy document says the clinic never sends);
   - billing after a visit had no plan authorization: it is now paid before the visit;
   - a mention of an outside support laboratory: removed.
 - The urgent-care wording was unified to "pronto-socorro".
@@ -92,7 +92,7 @@ For each item, the writer searched every page for several terms and read any pag
 
 ## 4. Citations
 
-Seven facts are stated in two documents with the same values, for example "WhatsApp is only for scheduling" in the guide and in the privacy document. An answer that cites the other document is still grounded. Each item lists one page, so the evaluation (T-028, T-029) may count such a citation as wrong. Because of this, the independent review was asked to name every other page that also answers an item. Section 5 records the result.
+Seven facts are stated in two documents with the same values, for example "WhatsApp is only for scheduling" in the guide and in the privacy document. An answer that cites the other document is still grounded. Each item lists one page, so the evaluation (T-028, T-029) may count such a citation as wrong. Because of this, the independent review was asked to name every other page that also answers an item. Section 6 records the result.
 
 ## 5. Checks
 
@@ -101,4 +101,19 @@ Seven facts are stated in two documents with the same values, for example "Whats
 
 ## 6. Independent review
 
-To be filled after AGY's review.
+AGY reviewed every item from the page files alone, in a session that had not seen the writing, and audited the documents (task file, Review section).
+
+**Round 1: changes requested.** 49 items `ok`, 1 `fix`; three major findings, all fixed:
+- Two contradictions the curator's audit missed. A private teleconsulta was paid "by a link sent by e-mail", while the privacy document says the clinic never asks for payment by link: payment is now in the patient portal. Blood collection started at 7h on Saturdays, while the clinic opens at 8h: Saturday collection is now 8h to 10h.
+- Two plan names, "Amparo Saúde" and "Vale Saúde", are real Brazilian brands. They are replaced (section 1), and `cl-conv-01` changed with them.
+- Minor: the receipt for a teleconsulta is now in the portal; "segunda via de documentos" no longer appears as a charged item; the electrocardiogram is listed among exams that need a plan authorization; the sources and golden files are kept with LF line endings (`.gitattributes`).
+
+**Pages that also answer an item** (for T-028 and T-029):
+- `cl-guia-03` (guia p.3) is also answered by privacidade p.2;
+- `cl-priv-02` (privacidade p.2) is also answered by guia p.3;
+- `cl-conv-02` (convênios p.2) is also answered by guia p.5;
+- partial echoes: `cl-guia-05` (teleconsulta p.5, guia p.4), `cl-guia-07` (guia p.4), `cl-tele-02` (teleconsulta p.5).
+
+The judges should also allow for two nuances: `cl-conv-02` has an extra company-name rule for one plan, and `cl-exam-08` notes that less common lab exams may take longer.
+
+**Round 2:** pending.

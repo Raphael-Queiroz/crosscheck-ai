@@ -29,7 +29,7 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 | T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | done | 1 |
 | T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | done | 1 |
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | done | 1 |
-| T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | ready-for-review | 0 |
+| T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | ready-for-review | 1 |
 | T-015 | Golden-set verification script | R-EVL-02 | no | done | 0 |
 | T-016 | Visitor token expiry (`VISITOR_TOKEN_TTL_HOURS`, D-019) | R-ABU-01 | yes | done | 1 |
 

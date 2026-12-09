@@ -42,7 +42,7 @@ Para agendamento, chegada antecipada, tolerância de atraso e regras de acompanh
 
 ## Horário da coleta
 
-A coleta de exames laboratoriais é feita de segunda a sábado, das 7h às 10h. A coleta não exige agendamento: o atendimento é por ordem de chegada, com senha retirada na recepção. Pacientes com prioridade legal são chamados primeiro.
+A coleta de exames laboratoriais é feita de segunda a sexta, das 7h às 10h, e aos sábados, das 8h às 10h. A coleta não exige agendamento: o atendimento é por ordem de chegada, com senha retirada na recepção. Pacientes com prioridade legal são chamados primeiro.
 
 ## Jejum
 
