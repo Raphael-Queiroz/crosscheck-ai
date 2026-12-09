@@ -1,6 +1,6 @@
 # T-011 — Row-level security and isolation tests
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
