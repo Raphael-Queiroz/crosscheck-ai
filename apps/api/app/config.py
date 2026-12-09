@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Self
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -17,6 +17,19 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 8
     retrieval_candidates: int = 30
     retrieval_rrf_k: int = 60
+    retrieval_min_similarity: float | None = Field(
+        default=None, ge=-1.0, le=1.0, allow_inf_nan=False
+    )
+    question_max_chars: int = 500
+
+    @field_validator("retrieval_min_similarity", mode="before")
+    @classmethod
+    def blank_similarity_is_none(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be a number")
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("session_secret", "turnstile_secret")
     @classmethod
@@ -32,6 +45,7 @@ class Settings(BaseSettings):
         "retrieval_top_k",
         "retrieval_candidates",
         "retrieval_rrf_k",
+        "question_max_chars",
     )
     @classmethod
     def positive(cls, value: int) -> int:

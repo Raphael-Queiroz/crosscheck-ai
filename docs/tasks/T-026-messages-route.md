@@ -1,6 +1,6 @@
 # T-026 — Messages route, logging and usage
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -89,5 +89,71 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
 **Writer's answers (2026-12-09).** 1: (a), spec item 2 and `test_messages.py` updated (the aviation tenant has no profile, so the test now expects `slots=None`). 2: (a), spec item 6 updated.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/config.py` — adds `question_max_chars: int = 500` (validated positive) and `retrieval_min_similarity: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)` to `Settings`, coercing empty/whitespace environment values to `None` and rejecting booleans.
+- `.env.example` — adds `RETRIEVAL_MIN_SIMILARITY=` and `QUESTION_MAX_CHARS=` with comments and no values.
+- `apps/api/app/logs.py` — new module providing `JsonFormatter` (one JSON object per line with `time`, `level`, `logger`, `message`, `tenant_id` from `record.tenant_id` or contextvar when set, and `exception` when `exc_info` is set), `tenant_scope(tenant_id)` context manager backed by a `ContextVar`, and idempotent `configure_logging(level=logging.INFO)` installing a stdout `JsonFormatter` handler on the root logger without stripping existing handlers.
+- `apps/api/app/ingest.py` — adds module-level `run_worker(ingestor, stop, poll_seconds)` (`Ingestor` itself untouched): validates `poll_seconds`, returns immediately if already stopped, calls `recover_interrupted()` once (catching and logging exceptions), then loops `run_once()` until `stop` is set, waiting with `stop.wait(poll_seconds)` only when idle or after a logged exception.
+- `apps/api/app/main.py` — installs JSON logging on module load (`configure_logging()`), adds `@lru_cache` `get_providers() -> ProviderLayer` using `ProviderSettings()` and `PgUsageStore` on `Settings.database_url` (`app` role), and implements `POST /v1/assistants/{key}/messages`: checks token (`401`), assistant key (`404`), and tenant row (`404`), enters `tenant_scope(tenant_id)`, validates the question against `Settings.question_max_chars` / blank / NUL (`422`), checks existing `conversation_id` belongs to this tenant and visitor (`404`) or creates a `web_widget` conversation on save, embeds with `embed_query` (`LimitReached` -> `limit_reached`, `ProviderError` -> `error`), searches with `Settings` retrieval keys and `layer.settings.embed_model`, refuses without calling the model on empty hits or `lacks_evidence`, calls `generate_answer` (passing `slots=None` when `llm_profile` is `None` or `slots_for_profile(...)` when set) and `verify`, falls back `language` to `default_locale`, aggregates usage across calls, stores `user` and `assistant` messages atomically in the tenant transaction, logs one INFO line with outcome/latency/slot/tokens/cost (never question or answer text), and returns `200` with the section 5 payload.
+- `docker-compose.yml` — passes all 24 provider and route keys to the `api` service (`:?` for the 7 required keys without defaults, `:-<default>` matching architecture section 9 for the 10 numeric keys with defaults, `:-` for `LLM_PIN_SLOT`, `RETRIEVAL_MIN_SIMILARITY`, and the 5 API keys); no maintenance or admin credentials; `docker-compose.prod.yml` untouched.
+- `apps/api/tests/test_messages_extra_unit.py` — 37 pure-Python unit tests (no DB) covering nested/exception-restoring `tenant_scope`, `extra` precedence, empty `exc_info`, single-line multiline messages, idempotent `configure_logging`, `Settings` boundary/NaN/bool/env overrides, `.env.example` keys, `run_worker` edge cases (invalid `poll_seconds`, pre-stopped event, exception in `recover_interrupted`, stop during recovery), `_validate_question`, `_summarize_usage` retry/missing-field aggregation, `get_providers()` caching, and `docker-compose.yml` interpolation syntax.
+- `apps/api/tests/test_messages_db.py` — 11 Postgres-backed tests using the real `db` fixture (no fake database) covering cross-tenant `conversation_id` rejection, 401/404/422 validation ordering, dynamic `Settings.question_max_chars`, explicit `conversation_id: null`, retry usage summing and last slot/model selection, two invalid outputs falling back to `default_locale`, `partially_verified` newline joining, model `error` with status 200, `revision=None` sources, `retrieved` storage on `lacks_evidence`, and `app.providers` warning inheritance/cleanup of `tenant_scope`.
+
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  50 files already formatted
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_messages.py tests/test_messages_db.py --collect-only` (exit 0):
+  ```
+  ========================= 35 tests collected in 0.68s =========================
+  ```
+- `Set-Location apps/api; uv run python -c "import yaml, pathlib; data = yaml.safe_load(pathlib.Path('../../docker-compose.yml').read_text(encoding='utf-8')); print('services:', list(data['services'])); print('api env count:', len(data['services']['api']['environment']))"` (exit 0):
+  ```
+  services: ['db', 'migrate', 'api', 'web']
+  api env count: 28
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_messages_unit.py tests/test_messages_extra_unit.py tests/test_answer.py tests/test_answer_unit.py tests/test_verify.py tests/test_verify_unit.py tests/test_search_unit.py -k "not omits_min_similarity" tests/test_search.py::test_evidence_is_lacking_only_below_the_threshold tests/test_search.py::test_retrieval_settings_have_their_defaults tests/test_search.py::test_retrieval_settings_must_be_positive tests/test_env_example.py tests/test_health.py tests/test_migrate.py tests/test_chunking.py tests/test_chunking_unit.py tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_ingest_unit.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role` (exit 0):
+  ```
+  tests\test_messages_unit.py ..................................           [  6%]
+  tests\test_messages_extra_unit.py .....................................  [ 13%]
+  tests\test_answer.py ....................................                [ 20%]
+  tests\test_answer_unit.py .............................                  [ 26%]
+  tests\test_verify.py ..............................                      [ 31%]
+  tests\test_verify_unit.py .....                                          [ 32%]
+  tests\test_search_unit.py .............................................. [ 41%]
+  ......                                                                   [ 42%]
+  tests\test_search.py .......                                             [ 44%]
+  tests\test_env_example.py .                                              [ 44%]
+  tests\test_health.py ..                                                  [ 44%]
+  tests\test_migrate.py ......................                             [ 48%]
+  tests\test_chunking.py .....................                             [ 52%]
+  tests\test_chunking_unit.py ............................................ [ 61%]
+  ......                                                                   [ 62%]
+  tests\test_golden_check.py .....................................         [ 69%]
+  tests\test_golden_check_unit.py ...............................          [ 75%]
+  tests\test_ingest_unit.py .................................              [ 81%]
+  tests\test_providers.py ...........................................      [ 90%]
+  tests\test_providers_unit.py ........................................... [ 98%]
+  ...                                                                      [ 98%]
+  tests\test_providers_db.py .                                             [ 99%]
+  tests\test_isolation.py .....                                            [100%]
+
+  ================ 522 passed, 1 deselected, 1 warning in 3.57s =================
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- **Stale T-023 implementer test (`apps/api/tests/test_search_unit.py:167`):** `test_env_example_lists_retrieval_keys_without_values_and_omits_min_similarity` fails with `AssertionError: assert 'RETRIEVAL_MIN_SIMILARITY' not in entries` because T-026 adds `RETRIEVAL_MIN_SIMILARITY` to `Settings` and `.env.example` (spec item 1; also required by `tests/test_env_example.py`). Headless permissions deny writes to `apps/api/tests/test_search_unit.py`, so it could not be updated here; remove line 167 (and rename the test) before running full `pytest` / CI.
+- Headless sandbox mode cannot read `.env` (`os error 5`) or run Docker/Postgres (`docker compose config --quiet` also failed under sandbox permissions), so `uv run --env-file ../../.env pytest` (including `tests/test_messages.py`, `tests/test_messages_db.py`, `tests/test_visitors.py`, `tests/test_isolation.py`, `tests/test_search.py`, `tests/test_ingest.py`, `tests/test_schema.py`) and `docker compose config --quiet` are left for the reviewer to verify.
+- `tests/test_transport_user_agent.py` fails inside the headless sandbox because the sandbox proxy rejects direct `127.0.0.1` HTTP requests (`Direct IP access is not allowed`); unrelated to T-026.
+- No acceptance tests (`tests/test_messages.py`, `tests/test_messages_unit.py`), `answer.py`, `verify.py`, `search.py`, `providers.py`, `Ingestor`, `docker-compose.prod.yml`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-026-messages-route` for the orchestrator to commit.
 
 ## Review (reviewer)
