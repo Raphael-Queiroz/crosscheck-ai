@@ -23,22 +23,22 @@ Agents exchange file paths, not summaries. A message to another agent is short: 
 |---|---|---|
 | Orchestrator | Claude Code | Picks the next task from `docs/PLAN.md`, starts each step, updates status. |
 | Writer | Claude Code | Writes the task spec and the acceptance tests. |
-| Implementer | AGY | Checks the spec, writes the code, writes the handoff. |
-| Reviewer | Claude Code | Reviews the diff against the requirements, runs the checks, writes the review. |
+| Implementer | AGY | Checks the spec, writes the code, runs every test (database tests included), writes the handoff. |
+| Reviewer | Claude Code | Reviews the diff against the requirements, runs the task's own tests, writes the review. |
 | Owner | Raphael (human) | Approves the gates in section 6. |
 
 The implementer and the reviewer of a task are never the same agent.
 
-**Critical tasks** (`Critical: yes` in the task file) swap roles: Claude Code implements and AGY reviews. These are the tasks where a blind spot shared by the spec author and the reviewer would be most costly: tenant isolation, citation verification, upload validation, usage limits and spending caps, visitor tokens.
+AGY implements every task, critical ones included (owner, 2026-12-09). **Critical tasks** (`Critical: yes` in the task file) are the ones where a gap in the spec would be most costly: tenant isolation, citation verification, upload validation, usage limits and spending caps, visitor tokens. On these, the spec check also lists the attack and edge cases the spec does not cover, and the writer answers each one by editing the Spec section before implementation starts.
 
 ## 3. The task loop
 
 Each task goes through these steps in order. The status in `docs/PLAN.md` and in the task file changes at each step.
 
-1. **Spec** (`spec-ready`). The writer copies `docs/tasks/TEMPLATE.md` to `docs/tasks/T-NNN-slug.md` and fills the Spec section. The writer creates the branch and commits the acceptance tests first. They must fail for the right reason.
-2. **Spec check** (`in-progress`). The implementer reads this file, the task file and the spec sections it cites, then fills the Spec check section: questions, contradictions, or `No questions`. The writer answers by editing the Spec section, not in chat. No code is written before this step is closed.
+1. **Spec** (`spec-ready`). The writer copies `docs/tasks/TEMPLATE.md` to `docs/tasks/T-NNN-slug.md` and fills the Spec section. The writer creates the branch and commits the acceptance tests first. They must fail for the right reason, judged from the failure message (a missing module or name, or a failed assertion). The writer does not write a draft implementation to make them pass.
+2. **Spec check** (`in-progress`). The implementer reads this file, the task file and the spec sections it cites, then fills the Spec check section: questions, contradictions, or `No questions`. On a `Critical: yes` task it also lists the attack and edge cases the spec does not cover. The writer answers by editing the Spec section, not in chat. No code is written before this step is closed.
 3. **Implementation** (`ready-for-review`). The implementer writes the code on the task branch, runs every command listed under Verification, and fills the Handoff section with the real output.
-4. **Review** (`approved` or `changes-requested`). The reviewer works from the files, not from the handoff text: reads `git diff main...HEAD`, runs the verification commands again, and fills the Review section requirement by requirement.
+4. **Review** (`approved` or `changes-requested`). The reviewer works from the files, not from the handoff text: reads `git diff main...HEAD`, checks the command output in the Handoff, runs the task's own tests and any live test that needs a real key, and fills the Review section requirement by requirement.
 5. **Rework**. At most two rounds. If the task is not approved after the second round, set status `blocked`, write why in the task file, and stop for the owner.
 6. **Merge** (`done`). The orchestrator opens the pull request. It is merged with squash when CI is green and the gates in section 6 allow it.
 
@@ -56,7 +56,7 @@ One task per session. Start a new session for each step that changes role, and r
 ## 5. Rules for the reviewer
 
 - Review against requirement IDs. For each one: `pass` or `fail`, with the evidence (file and line, or command output).
-- Run the verification commands yourself. Do not accept reported results.
+- Run the task's own tests and its live tests yourself, and read the full-suite output in the Handoff. CI is the independent check of the whole suite: do not merge without it green.
 - Classify each finding: `blocker` (requirement not met, security or data-isolation risk, failing check), `major` (wrong on an edge case, missing test for new logic), `minor` (style, naming). Only blockers and majors send the task back.
 - Check what the diff should not contain: unrelated changes, secrets, new dependencies not named in the task, hard-coded limits, model output rendered as HTML.
 - Do not fix the code yourself. Write the finding and send it back.
@@ -98,7 +98,7 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/api` | `uv run python -m app.golden_check ../../eval/golden/<tenant>.jsonl --pdf-dir <dir>` | Check a golden set (`R-EVL-02`) |
 | `apps/api` | `uv run --env-file ../../.env python -m app.seed --estimate` | Prepare showcase PDFs, run `golden_check`, and estimate paid indexing cost (`R-ING-06`, D-027; downloads ~123 MB from faa.gov, US$ 0, touches no database) |
 | `apps/api` | `uv run --env-file ../../.env python -m app.seed --data-dir ../../data` | **Paid** — seed both showcase tenants and index on the paid embedding key (`R-ING-06`, D-017; on Windows `DATA_DIR` comes from `--data-dir`; orchestrator runs only after the owner approves `--estimate`; pass `--retry-failed` to retry failed/processing documents) |
-| `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env pytest`) |
+| `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env.test pytest`; `.env.test` holds only the local test Postgres credentials and no API key, and is ignored by Git) |
 | `apps/api` | `CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py` | Live answer-contract tests on free slots only (`R-ANS-08`, `R-LNG-01`; on Windows set `CROSSCHECK_LIVE_TESTS=1` first; ~4 to 8 calls, US$ 0; not run by CI) |
 | `apps/web` | `npm ci` | Install dependencies |
 | `apps/web` | `npm run lint` | Lint |
