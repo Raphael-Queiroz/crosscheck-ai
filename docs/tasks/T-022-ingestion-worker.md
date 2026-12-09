@@ -1,6 +1,6 @@
 # T-022 — Ingestion worker and document states
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
