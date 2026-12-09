@@ -26,11 +26,13 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
 | T-010 | Schema, migrations and database roles | R-TEN-01, R-TEN-02 | no | done | 1 |
-| T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | todo | 0 |
+| T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | in-progress | 0 |
 | T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | todo | 0 |
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | todo | 0 |
 | T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | todo | 0 |
 | T-015 | Golden-set verification script | R-EVL-02 | no | todo | 0 |
+
+Gap found in T-011: no task builds `GET /v1/documents/{id}/file`, so the API and file-URL checks of `R-TEN-03` and all of `R-TEN-04` have no owner yet. Owner to place them (suggestion: a task in M3 next to T-030, or inside T-033).
 
 T-013 and T-014 run in parallel with T-010 to T-012 and never see system answers. The curator decides the size of each golden set and justifies it in the curation report (coverage of the documents, margin of error, cost per evaluation run).
 
