@@ -1,12 +1,12 @@
 # T-026 — Messages route, logging and usage
 
-- **Status:** ready-for-review
+- **Status:** changes-requested
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
 - **Reviewer:** Claude Code
 - **Branch:** `feat/T-026-messages-route`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 
 ## Spec (writer)
 
@@ -157,3 +157,48 @@ None.
 - No acceptance tests (`tests/test_messages.py`, `tests/test_messages_unit.py`), `answer.py`, `verify.py`, `search.py`, `providers.py`, `Ingestor`, `docker-compose.prod.yml`, `docs/spec/*`, or `docs/decisions.md` were modified; changes are unstaged on `feat/T-026-messages-route` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+Reviewer: Claude Code, new session, 2026-12-09. Reviewed `git diff main...HEAD` (implementation 10fd0c2, writer fix b63076c). The acceptance tests are unchanged since the writer's commit: `git diff --stat 548ae8f HEAD -- apps/api/tests/test_messages.py apps/api/tests/test_messages_unit.py` prints nothing.
+
+**Verification (run by the reviewer).**
+- `apps/api`: `uv run ruff check .` → `All checks passed!`
+- `apps/api`: `uv run ruff format --check .` → `50 files already formatted`
+- `apps/api`: `uv run --env-file ../../.env pytest -q -p no:cacheprovider` (Postgres up) →
+  ```
+  ......................                                                   [100%]
+  ============================== warnings summary ===============================
+  .venv\Lib\site-packages\fastapi\telemetry\_api.py:10: DeprecationWarning: The opentelemetry._logs module is deprecated ...
+  740 passed, 2 skipped, 1 warning in 31.44s
+  ```
+  The two skips are `tests/test_answer_live.py` (needs `CROSSCHECK_LIVE_TESTS=1`).
+- Repository root: `docker compose config --quiet` → exit 0.
+
+**Requirements.**
+- `R-ANS-07` (payload): pass. Sources carry `n`, `document_id`, `title`, `page`, `quote`, `revision`, `url` (`main.py` `MessageSource`, built from `verify`); `test_an_english_question_gets_a_verified_answer_with_sources_and_usage` and `test_document_without_revision_returns_null_revision_in_source` pass.
+- `R-ABU-09` (payload and stored message): pass for the payload and the row contents (`main.py:342-366`, `test_the_exchange_is_stored_with_its_usage`). See major finding 1 for when the row is committed.
+- `R-OPS-02`: pass for the scope of this task. `logs.py` `JsonFormatter` writes `time`, `level`, `logger`, `message`, `tenant_id` (from `extra` first, then the context variable, `logs.py:38-43`), `exception`; installed on the root logger at import (`main.py:35`); the route runs inside `tenant_scope` (`main.py:260`); `test_every_log_line_of_a_question_is_json_with_the_tenant_id` passes. Uvicorn's own log lines are outside it (minor 2).
+- `R-RET-03`: pass. No hit → `refuse_no_evidence([])`; threshold set and `lacks_evidence` → `refuse_no_evidence(hits)`, both before `generate_answer` (`main.py:295-300`); threshold tests pass.
+- `R-ABU-08` (question part): pass. `_validate_question` checks blank, `len > question_max_chars`, NUL (`main.py:206-213`), called first inside the route (`main.py:261`), before any provider call; extra fields refused by `extra="forbid"` (`main.py:90`); boundary tests pass.
+- `R-ABU-06` (via D-025 point 3): pass. `LimitReached`/`ProviderError` on the embedding give `limit_reached`/`error` with status 200 (`main.py:277-281`); the answer-model limit test passes.
+- `R-LLM-04` (spec check 1): pass. `slots=None` when `llm_profile` is null (`main.py:303-307`).
+- `R-TEN-05`: pass. The `api` service gets only `DATABASE_URL` with the `app` role, no `DATABASE_URL_MAINTENANCE`/`DATABASE_URL_ADMIN`/`MAINTENANCE_DB_PASSWORD` (`docker-compose.yml` api block); `get_providers` uses `Settings.database_url` (`main.py:62-68`).
+- Tenant isolation: pass. The route uses `tenant_connection` (RLS via `set_tenant`); the conversation check filters by `tenant_id` and `visitor_id` (`main.py:266`); `test_a_conversation_of_another_visitor_is_not_found` and `test_conversation_of_same_visitor_on_another_tenant_is_not_found` pass.
+
+**D-025 points.**
+1. Optional threshold: pass. `retrieval_min_similarity: float | None`, blank → `None`, bounded -1..1 (`config.py:20-32`); tenant without chunks refused without a model call.
+2. 422 before any provider call (empty/blank, too long, NUL): pass (`main.py:206-213, 261`). Lone surrogates: minor 1.
+3. 200 for every outcome: pass.
+4. Usage: pass. `_summarize_usage` sums reported tokens (`None` when none), adds the embedding cost to every call's cost as `Decimal`, takes the last non-null slot and model (`main.py:216-227`); `test_retry_sums_tokens_and_costs_and_uses_last_slot_and_model` passes.
+5. Stored messages: pass for content (one `user`, one `assistant`; text is kept statements joined by `\n`; `retrieved` has `chunk_id`, `document_id`, `page`, `similarity`, `score`). The commit timing is major 1; `retrieved` on a threshold refusal is minor 3.
+6. JSON logs, no question or answer text: pass. The single INFO line carries outcome, latency, slot, tokens and cost only (`main.py:368-377`); provider warnings name the slot and status, never the prompt or output.
+7. Worker loop: pass. `run_worker` calls `recover_interrupted` once, loops `run_once`, waits with `stop.wait(poll_seconds)` only when idle or after an exception, logs exceptions with `logger.exception` (`ingest.py:308-331`); not started by the API.
+
+**Checks on what the diff should not contain.** No unrelated code changes (the PLAN, decisions and T-025 status edits are the writer's/orchestrator's). No secrets: the tests use fixed test strings and Turnstile's published test secret. No new dependency (`pyproject.toml` and `uv.lock` untouched; the tests import only stdlib, pytest, fastapi, pydantic, psycopg). No hard-coded limits: question length and retrieval keys come from `Settings`, slots and the embedding model from `ProviderSettings`; the compose defaults repeat architecture section 9 as spec item 6 asks. No model output rendered as HTML (JSON only).
+
+**Findings.**
+1. **major** — The exchange is committed after the `200` has been sent. `tenant_connection` (`main.py:187-200`) commits when its `with psycopg.connect(...)` block exits after `yield`, and in FastAPI 0.165.1 the exit code of a `yield` dependency (default `scope="request"`) runs after the response is sent. Reproduced in a scratch app with the installed FastAPI: a `yield` dependency whose exit raises still returns `200` (call order `['route', 'dep-exit']`). Consequences: if the commit fails, the visitor gets a `conversation_id` and usage for an exchange that was never stored (`R-ABU-09`, D-025 point 5, spec item 3 "committed with the conversation" before "Return 200"), and a client that sends the follow-up as soon as it reads the answer can race the commit and get `404` for its own conversation. No test can see it because `TestClient` waits for the dependency exit. Expected: commit inside the route before building the response (for example `connection.commit()` after the inserts, or `Depends(tenant_connection, scope="function")` for this route), plus a test that a failing commit does not return `200`.
+2. **minor** — Uvicorn's own loggers (`uvicorn.error`, `uvicorn.access`) have `propagate=False` and their own handlers, so access lines and the "Exception in ASGI application" traceback of a failed question stay plain text without `tenant_id` (`Dockerfile` runs plain `uvicorn app.main:app`). Spec item 4 only asked for the root logger, so this is a follow-up for the writer (for example a `--log-config` or routing those loggers to `JsonFormatter`), not a defect of this implementation.
+3. **minor** — A question holding a lone UTF-16 surrogate (JSON `"\ud800"`) passes validation: Python's JSON parser accepts it and the pydantic `str` field keeps it (checked in a scratch app). The route then calls `embed_query` and fails later when psycopg encodes the text as UTF-8, giving a `500` after a possible paid embedding call, with nothing stored. D-025 point 2 does not list this case; proposed for the writer to add to D-025 point 2.
+4. **minor** — On a threshold refusal the route stores the retrieved hits in `retrieved` (`main.py:316-325`, and the implementer's `test_below_threshold_refusal_stores_retrieved_and_returns_related`), although D-025 point 5 says `retrieved` lists "each chunk sent" and none is sent in that case. Useful for T-028, but the Handoff says "Deviations: None". The writer should confirm the behavior in D-025 or ask for it to be removed.
+
+Verdict: changes-requested
