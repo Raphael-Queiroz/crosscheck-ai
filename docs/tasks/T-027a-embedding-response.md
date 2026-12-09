@@ -1,6 +1,6 @@
 # T-027a — Embedding answers without `index`, charges after HTTP 200, failure reasons
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** yes (touches the paid spending cap)
 - **Implementer:** AGY
