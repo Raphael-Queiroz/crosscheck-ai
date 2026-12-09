@@ -1,6 +1,6 @@
 # T-026a — Document file route and its isolation tests
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -218,3 +218,62 @@ Probe 7: tenant_file rejects sibling-prefix dir, .., absolute/drive/UNC paths, e
 - `minor` — `read_file_token` (`apps/api/app/files.py:38-41`) accepts non-canonical UUID forms (`{uuid}`, uppercase, 32-hex) and leading zeros on the expiry if paired with a valid signature for that tenant, document, and expiry (no security bypass because `_sign` hashes canonical `str(tenant_id)` and integer `expires_at`).
 
 **Verdict.** changes-requested
+
+---
+
+Round 2, on commit `88bcc0d` (rework round 1 over Round 1 `0d351b0` / `9d2c37f`, base `8ea2e59`).
+
+**Round 1 findings check.** Verified `git diff 0d351b0..HEAD --stat` and `git diff bb3707a..HEAD -- apps/api/tests/test_document_file.py apps/api/tests/test_messages.py docs/spec/ docs/decisions.md apps/api/app/verify.py apps/api/app/answer.py apps/api/app/search.py apps/api/app/providers.py docker-compose.prod.yml apps/api/pyproject.toml apps/api/uv.lock` (empty): no acceptance test or protected file was altered.
+- `major` (overlong expiry raising `ValueError` / HTTP 500 in `read_file_token`) — **resolved**: `apps/api/app/files.py:38-42` moves `expires_at = int(parts[2])` inside `try ... except ValueError: return None`. `test_an_expiry_too_long_for_int_is_refused_without_raising` (`apps/api/tests/test_files_unit.py:88-92`) passes locally, and direct probes confirmed `read_file_token` returns `None` for 4,301- and 5,000-digit expiries and `GET /v1/documents/{id}/file?t=f1.<uuid>.<5000 digits>.00` returns HTTP `404` (`{"detail": "Not Found"}`).
+- `major` (percent-encoded `t` leaking to `uvicorn.access` in `RedactFileTokens`) — **resolved**: `apps/api/app/files.py:14, 69-86` parses query parameters via `_QUERY_PARAMETER = re.compile(r"([?&])([^=&#\s]*)=([^&#\s]*)")` and decodes parameter names with `urllib.parse.unquote_plus` (matching Starlette's `QueryParams` / `parse_qsl`), redacting any parameter whose decoded name is `"t"`. `test_the_log_filter_redacts_a_percent_encoded_t` (`apps/api/tests/test_files_unit.py:95-106`, parametrized over `t`, `%74`, `%2574`) passes locally, and a 23-case reviewer probe comparing Starlette `QueryParams` against `RedactFileTokens` + `uvicorn.logging.AccessFormatter` found zero leaks on any query string that Starlette accepts as `t` (including `?%74=`, `&%74=`, `?a&%74=`, `&&t=`, duplicate `t`, `#frag&%74=`, and percent-encoded token values `f1%2E...`).
+- `major` (missing test for `Settings.data_dir_not_blank`) — **resolved**: `test_a_blank_data_dir_is_refused` (`apps/api/tests/test_files_unit.py:109-115`) covers `""`, `"   "`, `"."`, `Path("")` and env `DATA_DIR=""`, all raising `ValidationError` (passed locally).
+- `minor` (`Settings.data_dir_not_blank` accepting `Path("")`) — **resolved**: `apps/api/app/config.py:36-42` validates `isinstance(value, str | Path) and str(value).strip() in ("", ".")`, refusing `""`, `"   "`, `"."`, `" . "`, `Path("")`, `Path(".")`, and `Path("   ")` (verified locally).
+- `minor` (`tenant_scope` entering after DB query in `document_file`) — **resolved**: `apps/api/app/main.py:425-449` now enters `with tenant_scope(tenant_id):` before `psycopg.connect(...)`; verified via probe that `_tenant_id` is set to `str(tenant_id)` during DB connect/failure (`R-OPS-02`).
+- `minor` (Round 1 minors 3 and 4: `VISITOR_TOKEN_TTL_HOURS` variation test on messages route, and non-canonical UUID/leading-zero expiry inputs paired with a valid signature) — intentionally left unchanged (non-blocking).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-TEN-04` (file layout, signed links, `D-026` points 1–2) | pass | Domain-separated HMAC-SHA256 tokens (`file\|{tenant_id}\|{document_id}\|{expires_at}`, `apps/api/app/files.py:11-27`), ASCII guard, `try ... except ValueError` around `uuid.UUID` and `int(parts[2])`, constant-time `hmac.compare_digest`, and `now < expires_at` check (`:30-46`); shared `tenant_file` containment (`:57-66`, used by `Ingestor._resolve_document_path` in `apps/api/app/ingest.py:206-207`); `document_file` (`apps/api/app/main.py:419-456`) checks token, enters `tenant_scope`, runs `set_tenant` + RLS `document JOIN tenant` requiring `status = 'ready'` and `(tenant.expires_at IS NULL OR tenant.expires_at > now())`, validates `tenant_file` and `path.is_file()`, and returns uniform `404` on every refusal. All 21 unit tests in `tests/test_files_unit.py` and reviewer probes (overlong expiry -> `404`, edge tokens, non-ASCII secret) pass locally; all DB acceptance tests (`tests/test_document_file.py:252-319, 351-383`) passed in the implementer's PG 18 run (`787 passed, 2 skipped`). |
+| `R-TEN-03` (API and file-URL parts) | pass | `document_file` (`apps/api/app/main.py:425-441`) enforces the same `app`-role RLS and `tenant.expires_at > now()` check for sandboxes and showcases; `create_message` (`:249-409`) runs under `TenantConnection` (`resolve_tenant` + `set_tenant`). Acceptance tests `test_a_sandbox_link_opens_neither_another_sandbox_nor_a_showcase_file` and `test_a_question_through_one_sandbox_never_sees_another_sandbox` (`tests/test_document_file.py:324-346`) passed in the implementer's PG 18 run and are corroborated by code/SQL inspection. |
+| `R-ANS-07` (link part, `D-026` points 3–4) | pass | `create_message` (`apps/api/app/main.py:360-361, 372, 386-402`) stores unsigned `verified.sources`, commits, and signs every `url` in response `sources` and `related` via `signed_url` (`apps/api/app/files.py:49-54`) using `settings.visitor_token_ttl_hours * 3600`; `apps/api/app/verify.py` is untouched. `document_file` (`apps/api/app/main.py:412-416, 450-456`) returns `FileResponse` with `media_type="application/pdf"`, `content_disposition_type="inline"`, `filename=f"{document_id}.pdf"`, `Range` / `206`, and `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store` on `200` and `206` (verified locally via Probe 5; acceptance tests `tests/test_document_file.py:190-247` and `tests/test_messages.py:305-310, 359-362` passed in the implementer's PG 18 run). |
+| `D-026` point 5 (no token in logs) | pass | `document_file` (`apps/api/app/main.py:445, 448`) logs only `document_id` (inside `tenant_scope`), never `t`; `RedactFileTokens` (`apps/api/app/files.py:14, 69-86`, installed on `uvicorn.access` at `apps/api/app/main.py:38-39`) decodes query parameter names with `unquote_plus` and redacts both raw `t` and percent-encoded `%74` while preserving all other log content. Verified locally by `tests/test_files_unit.py:69-82, 95-106`, the 23-case `QueryParams`/`AccessFormatter` probe, and uvicorn `h11_impl`/`httptools_impl` inspection; acceptance tests (`tests/test_document_file.py:388-425`) passed in the implementer's PG 18 run. |
+| `D-026` point 6 & `R-OPS-04` (`DATA_DIR`, `.env.example`, compose) | pass | `Settings.data_dir` defaults to `Path("/data")` (`apps/api/app/config.py:25`) and rejects blank / `Path("")` / `"."` (`:36-42`), `.env.example:49-51` lists `DATA_DIR=/data` with comment, `docker-compose.yml:37, 69-71, 84` adds `files-data` and mounts `files-data:/data:ro` with `DATA_DIR: /data` on `api`, and `docker-compose.prod.yml` is untouched. `test_a_blank_data_dir_is_refused`, `test_every_setting_is_listed`, `test_the_data_dir_setting_defaults_to_slash_data`, and `test_the_api_container_mounts_the_files_read_only` all pass locally. |
+| `R-TEN-05` (no maintenance credentials on request path) | pass | `document_file` (`apps/api/app/main.py:426-439`) connects only with `settings.database_url` (`app` role) and queries `document JOIN tenant` under RLS with no migration or maintenance role; `docker-compose.yml:30-71` gives `api` only the `app`-role `DATABASE_URL`; static checks in `tests/test_isolation.py` pass locally. |
+
+**Diff hygiene.** Checked `git diff main...HEAD`, `git log --stat main..HEAD`, and `git diff 0d351b0..HEAD`: rework commit `88bcc0d` touched only `apps/api/app/config.py`, `apps/api/app/files.py`, `apps/api/app/main.py`, `apps/api/tests/test_files_unit.py`, `docs/PLAN.md`, and `docs/tasks/T-026a-document-file.md`. No acceptance test changed since writer commit `bb3707a`; no secrets, no new dependencies, no hard-coded limits, no HTML rendering, and no changes to `verify.py`, `answer.py`, `search.py`, `providers.py`, `docker-compose.prod.yml`, or `Ingestor` behavior (all 33 tests in `tests/test_ingest_unit.py` pass).
+
+**Commands run by the reviewer.**
+```
+repo root> uv --directory apps/api run ruff check .
+All checks passed!
+
+repo root> uv --directory apps/api run ruff format --check .
+53 files already formatted
+
+repo root> uv --directory apps/api run pytest tests/test_files_unit.py tests/test_env_example.py tests/test_ingest_unit.py -v -p no:cacheprovider
+55 passed in 1.50s
+
+repo root> uv --directory apps/api run pytest tests/test_document_file.py -k "data_dir or read_only" -v -p no:cacheprovider
+2 passed, 23 deselected, 1 warning in 0.60s
+
+repo root> uv --directory apps/api run pytest tests/test_isolation.py -k "settings or credential or migrate" -v -p no:cacheprovider
+5 passed, 44 deselected, 1 error in 0.43s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv --directory apps/api run pytest -q -p no:cacheprovider
+2 failed, 590 passed, 2 skipped, 1 warning, 195 errors in 7.15s
+(2 failed are tests/test_transport_user_agent.py hitting the sandbox proxy; 2 skipped are tests/test_answer_live.py; all 195 errors are db fixture setup failures for missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 590 + 2 + 195 = 787, plus 2 skipped = 789 total, matching the implementer's rework run)
+
+# Reviewer security & edge-case probes against app.files, app.config, app.main, Starlette QueryParams, and uvicorn:
+Probe 1-2 (read_file_token): OK (4301- and 5000-digit expiries, NULs, long signatures, signs/underscores, Unicode digits, non-ASCII secret)
+Probe 3 (QueryParams vs RedactFileTokens): OK (23 query-string cases vs Starlette QueryParams & AccessFormatter; zero leaks on any input Starlette parses as `t`, including `?%74=`, `&%74=`, `?a&%74=`, `&&t=`, duplicate `t`, `#frag&%74=`, and `f1%2E...`)
+Probe 4 (uvicorn h11_impl/httptools_impl): access_logger.info passes raw path+query via get_path_with_query_string in record.args tuple
+Probe 5 (HTTP route & tenant_scope): OK (overlong expiry -> 404 {"detail":"Not Found"}; `?%74=` -> 200; Range -> 206 with all D-026 point 3 headers; tenant_scope sets tenant_id before psycopg.connect)
+Probe 6 (Settings.data_dir_not_blank): OK ("", "   ", ".", " . ", Path(""), Path("."), Path("   ") all rejected)
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres, access Docker config (`C:\Users\Kyro PC\.docker\config.json` denied in sandbox, so `docker compose config --quiet` failed before parsing), or read `.env`. The 195 DB-backed tests (including the 23 DB tests in `tests/test_document_file.py` and the updated DB tests in `tests/test_messages.py`; `787 passed, 2 skipped` in the handoff) and `docker compose config --quiet` (unchanged since Round 1) were judged from the implementer's run, corroborated locally by exact test counts (`590 + 2 + 195 = 787`), static compose inspection, and stubbed route probes; GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.** None (Round 1 minors 3 and 4 remain open as non-blocking notes).
+
+**Verdict.** approved
