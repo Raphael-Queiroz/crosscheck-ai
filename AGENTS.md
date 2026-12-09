@@ -94,6 +94,7 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/api` | `uv run ruff check .` | Lint |
 | `apps/api` | `uv run ruff format --check .` | Formatting |
 | `apps/api` | `uv run python -m app.migrate` | Apply migrations |
+| `apps/api` | `uv run python -m app.golden_check ../../eval/golden/<tenant>.jsonl --pdf-dir <dir>` | Check a golden set (`R-EVL-02`) |
 | `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env pytest`) |
 | `apps/web` | `npm ci` | Install dependencies |
 | `apps/web` | `npm run lint` | Lint |
