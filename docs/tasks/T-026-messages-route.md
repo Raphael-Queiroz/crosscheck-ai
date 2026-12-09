@@ -1,6 +1,6 @@
 # T-026 — Messages route, logging and usage
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -254,3 +254,36 @@ Reviewer: Claude Code, new session, 2026-12-09. Reviewed `git diff main...HEAD` 
 4. **minor** — On a threshold refusal the route stores the retrieved hits in `retrieved` (`main.py:316-325`, and the implementer's `test_below_threshold_refusal_stores_retrieved_and_returns_related`), although D-025 point 5 says `retrieved` lists "each chunk sent" and none is sent in that case. Useful for T-028, but the Handoff says "Deviations: None". The writer should confirm the behavior in D-025 or ask for it to be removed.
 
 Verdict: changes-requested
+
+### Review round 2
+
+Reviewer: Claude Code, new session, 2026-12-09. Reviewed `git diff 757bcb4...HEAD` (rework fc095cf) in the context of `git diff main...HEAD`.
+
+**Verification (run by the reviewer).**
+- `apps/api`: `uv run ruff check .` → `All checks passed!`
+- `apps/api`: `uv run ruff format --check .` → `50 files already formatted`
+- `apps/api`: `uv run --env-file ../../.env pytest -q -p no:cacheprovider` (Postgres up) →
+  ```
+  .......................                                                  [100%]
+  ============================== warnings summary ===============================
+  .venv\Lib\site-packages\fastapi\telemetry\_api.py:10: DeprecationWarning: The opentelemetry._logs module is deprecated ...
+  741 passed, 2 skipped, 1 warning in 29.64s
+  ```
+  One more test than round 1 (the new commit test); the two skips are `tests/test_answer_live.py`.
+- Mutation check: with only the `connection.commit()` line removed from `main.py` (file restored afterwards, `git status` clean), `pytest tests/test_messages_db.py::test_a_failing_commit_does_not_return_200_and_stores_nothing` fails for the right reason:
+  ```
+  >       assert response.status_code == 500
+  E       assert 200 == 500
+  tests\test_messages_db.py:533: AssertionError
+  1 failed, 1 warning in 1.03s
+  ```
+
+**Major finding 1 (commit after the 200): pass.**
+- `main.py:367-368`: `connection.commit()` now runs inside `create_message` right after the conversation and both message inserts, before the INFO log and before `MessageResponse` is built. Every outcome that stores messages (`limit_reached`, `error` on the embedding, `refused` with no hit or below the threshold, and every `generate_answer`/`verify` outcome) falls through to the same insert block, so all of them commit before the response. The paths that store nothing (`401`, `404`, `422`) raise before any insert, and `tenant_connection`'s `with psycopg.connect(...)` rolls back on the exception. After a successful commit the connection is idle, so the `with` exit is a no-op commit and a close; no query runs after the commit, so the transaction-scoped tenant setting is not needed again.
+- `tests/test_messages_db.py:489-542`: the new test uses the real Postgres, makes the commit fail once the answer model has been called, and asserts `500`, no `question handled` log line, and unchanged `conversation` and `message` counts. The mutation check above shows it catches the original defect.
+
+**Regressions and unrelated changes.** None. The rework touches only `main.py` (two lines), `test_messages_db.py` (an optional `raise_server_exceptions` argument on the existing `api` helper, default unchanged, and the new test), and the task file and PLAN status. No acceptance test changed, no new dependency, no hard-coded limit, no secret. The full suite passes.
+
+**New findings.** None. Minors 2, 3 and 4 of round 1 remain open as writer follow-ups (uvicorn loggers, lone surrogates in D-025 point 2, `retrieved` on a threshold refusal in D-025 point 5); they do not send the task back.
+
+Verdict: approved
