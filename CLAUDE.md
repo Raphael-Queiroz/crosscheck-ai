@@ -38,6 +38,16 @@ How to run AGY:
 - Headless AGY cannot commit. The orchestrator commits its work on the task branch and says so in the commit message.
 - If AGY cannot run a verification command in this mode, it says so in the Handoff, and the reviewer runs it.
 
+## Shared machine
+
+Added by the owner (2026-12-09): this computer is shared with another project that runs the same orchestration with its own AGY.
+
+- Start every report to the owner with `[CROSSCHECK]`. If the owner pastes a message that starts with another project's tag, do nothing and say so.
+- Keep AGY settings files in `E:/Portfolio/projetos/agy-settings-crosscheck/`, outside the repository, named `crosscheck-agy-T-NNN-<step>.json` (`check`, `impl`, `review`, `rework`). Never rename the file of an AGY that is running.
+- When checking whether an AGY is still running, look only at processes with `crosscheck-agy-` in the command line. Any other AGY belongs to the other project: do not wait for it and do not stop it.
+- Never stop processes or containers in bulk or by name (`taskkill /IM`, `Stop-Process -Name`, `docker stop $(docker ps -q)`, `docker system prune`, `docker volume prune`). Stop only what this session started, by its ID. `docker compose` run inside this repository is allowed, because it reaches only this project's containers.
+- If a port is busy, or a test fails by timeout, stop and tell the owner. Never stop whatever holds the port.
+
 ## Writing a task spec
 
 - Cite requirement IDs from `docs/spec/requirements.md`; do not restate them in other words.
