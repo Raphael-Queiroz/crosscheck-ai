@@ -34,7 +34,7 @@ Only `web` is reachable from outside. The Next.js server forwards `/v1/*` and `/
 
 ## 3. Data model
 
-All tables below except `usage_counter` and `block_log` have `tenant_id uuid not null` and row-level security with `FORCE`.
+`document`, `chunk`, `conversation` and `message` have `tenant_id uuid not null` and row-level security with `FORCE`. `tenant` is under row-level security by its own `id` (below). `visitor`, `usage_counter` and `block_log` have no `tenant_id` and hold no tenant content (D-018).
 
 | Table | Columns (besides `id`, `tenant_id`, `created_at`) |
 |---|---|
