@@ -165,3 +165,37 @@ def test_cross_language_question_uses_question_language(
         f"{free_slot.name}: expected language='pt', got {result.answer.language!r} "
         f"({result.answer.statements})"
     )
+
+
+# --- T-027a: embedding vectors follow the order sent (free key, US$ 0) --------------------------
+
+ORDER_A = "The clinic is open from Monday to Friday, from seven in the morning to seven at night."
+ORDER_B = "Aircraft wheel wells must be inspected for corrosion at every annual inspection."
+
+
+def _cosine(u: list[float], v: list[float]) -> float:
+    dot = sum(a * b for a, b in zip(u, v, strict=True))
+    return dot / (sum(a * a for a in u) * sum(b * b for b in v)) ** 0.5
+
+
+def test_embedding_vectors_follow_the_order_sent_on_both_paths(provider_settings):
+    from tests.provider_fakes import MemoryUsageStore
+
+    free_key = os.environ.get("EMBED_API_KEY")
+    assert free_key, "EMBED_API_KEY (the free embedding key) must be set"
+    # The free key stands in for the paid one, so the indexing path costs US$ 0.
+    providers = ProviderLayer(
+        provider_settings,
+        store=MemoryUsageStore(),
+        environ={"EMBED_API_KEY": free_key, "EMBED_PAID_API_KEY": free_key},
+    )
+
+    ab = providers.embed_documents([ORDER_A, ORDER_B])
+    ba = providers.embed_documents([ORDER_B, ORDER_A])
+    question = providers.embed_query(ORDER_A)
+
+    assert _cosine(ab[0], ab[1]) < 0.95  # the two texts really differ
+    assert _cosine(ab[0], ba[1]) > 0.9999
+    assert _cosine(ab[1], ba[0]) > 0.9999
+    assert question.key == "free"
+    assert _cosine(question.vector, ab[0]) > 0.9999
