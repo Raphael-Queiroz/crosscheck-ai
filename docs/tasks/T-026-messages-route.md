@@ -1,6 +1,6 @@
 # T-026 — Messages route, logging and usage
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
