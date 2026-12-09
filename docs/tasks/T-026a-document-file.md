@@ -1,6 +1,6 @@
 # T-026a — Document file route and its isolation tests
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -101,5 +101,41 @@ No other new key. Nothing is hard-coded: the expiry comes from `VISITOR_TOKEN_TT
 No questions (the implementer wrote the spec and D-026).
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/files.py` (new):
+  - `sign_file_token`, `read_file_token` and `signed_url` implement D-026 point 1. The signature is HMAC-SHA256 over `file|tenant|document|expiry`. Reading a token never raises, and the signature comparison takes constant time.
+  - `tenant_file` is the folder check, moved out of `Ingestor._resolve_document_path`, which now calls it unchanged.
+  - `RedactFileTokens` replaces the value of `t` in `uvicorn.access` lines.
+- `apps/api/app/main.py`:
+  - The filter is installed on `uvicorn.access` at load.
+  - `create_message` signs the `url` of `sources` and `related` in the response only. The expiry is now plus `VISITOR_TOKEN_TTL_HOURS`. The stored message is unchanged.
+  - New route `document_file`: token check, then one query under row-level security (`document JOIN tenant`, `ready`, tenant not past `expires_at`) with the `app` role, then the folder check and the file check. It returns `FileResponse` (inline PDF, Range and `206`) with the D-026 headers. Every refusal is the same `404`. Log lines carry the document id, never the token.
+- `apps/api/app/config.py`: `data_dir: Path = Path("/data")`. A blank value is refused, because `Path("")` would be the working directory.
+- `.env.example`: `DATA_DIR=/data` with a comment.
+- `docker-compose.yml`:
+  - New volume `files-data`.
+  - The `api` service gets `files-data:/data:ro` and `DATA_DIR: /data`.
+  - `docker-compose.prod.yml` is untouched.
+- `apps/api/tests/test_files_unit.py` (implementer tests): token round trip and expiry, eight malformed tokens (non-ASCII digits included), a visitor token refused as a file token, `signed_url` with and without a fragment, and the log filter on other lines.
+
+**Writer changes during implementation (commit `bb3707a`).**
+- `test_the_file_route_logs_no_token` now ignores the test client's own `httpx` request log. That log line is client side; the server never logs the token.
+- `test_an_english_question_gets_a_verified_answer_with_sources_and_usage` (T-026) now expects the signed `url`. The spec section was updated to say so.
+
+**Verification output.**
+- `apps/api`: `uv run ruff check .` gives `All checks passed!`, and `uv run ruff format --check .` gives `53 files already formatted`.
+- `apps/api`: `uv run --env-file ../../.env pytest -q -p no:cacheprovider`:
+  ```
+  779 passed, 2 skipped, 1 warning in 37.34s
+  ```
+- Repository root: `docker compose config --quiet` gives `compose-ok` (exit 0).
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- `FileResponse` sends `Content-Disposition: inline; filename="<document id>.pdf"`. The document title is not used, so no user text enters a header.
+- Nothing writes to `files-data` yet. The seed (T-027) must write there, either through a service that mounts the volume read-write or by running `ingest` inside such a container. That choice belongs to T-027.
+- A request with an invalid document id in the path gets FastAPI's `422`, not `404`. It reveals nothing about any tenant.
 
 ## Review (reviewer)
