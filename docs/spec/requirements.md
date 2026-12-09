@@ -121,7 +121,7 @@ Crosscheck is a multi-tenant platform of customer-service assistants that can be
 | R-EVL-02 | A script verifies every answerable item: the supporting quote exists on the stated page of the stated document. | Script exits non-zero on a mismatch. |
 | R-EVL-03 | `eval run` runs a golden set against the real pipeline, respecting provider rate limits, and writes a JSON result file and a Markdown table. | Run on a five-item fixture set. |
 | R-EVL-04 | Metrics: correct refusal, undue refusal, citation correct (a verified citation falls on an accepted page), language correct, and answer correct. | Unit tests on synthetic results. |
-| R-EVL-05 | Answer correctness is judged by two models from different providers. It counts as correct only if both approve; a disagreement is reported in its own column. | Unit test with stub judges. |
+| R-EVL-05 | Answer correctness is judged by two models from different providers. Each judge receives the question, the reference answer, the system's answer and its verified citations (document, page and quote). A detail beyond the reference counts as correct only if a verified citation supports it and it does not contradict the reference. The answer counts as correct only if both judges approve; a disagreement is reported in its own column. | Unit test with stub judges. |
 | R-EVL-06 | Every rate is published with its count and a 95% Wilson interval over the items the metric applies to. Cross-language results are published as counts only. | Unit test of the table builder. |
 | R-EVL-07 | The result records date, answer model, embedding model and golden-set version, and states that the golden set and the judging were produced by AI agents. | Table header check. |
 
