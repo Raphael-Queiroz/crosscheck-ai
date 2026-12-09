@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
