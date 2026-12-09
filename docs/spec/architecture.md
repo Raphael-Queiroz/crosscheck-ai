@@ -124,14 +124,16 @@ One module exposes `generate(messages, schema)` and `embed(texts)`.
 - **Answer slots** come from `LLM_SLOTS`, a JSON list. Each slot: `name`, `base_url`, `model`, `api_key_env`, `paid` (bool), `price_in`, `price_out` (USD per million tokens), and two optional fields: `reasoning_params` (a JSON object merged into each request, for example `{"reasoning_effort": "low"}`) and `max_output_tokens` (overrides `ANSWER_MAX_OUTPUT_TOKENS` for that slot). Reasoning tokens count toward the output limit, so each reasoning model needs its own setting (T-004).
 - Free slots take turns per request. On HTTP 429 or 5xx the slot cools down for `LLM_SLOT_COOLDOWN_SECONDS` and the request moves on. The paid slot runs only when all free slots are cooling down, within the paid caps.
 - `LLM_PIN_SLOT` forces a single slot (used for the final evaluation and for recording the video).
-- **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, with `EMBED_API_KEY` first and `EMBED_PAID_API_KEY` second. Every request sends `dimensions: EMBED_DIM` and at most `EMBED_BATCH_SIZE` texts. There is no fallback to another embedding model.
+- **Embeddings** use `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`. Every request sends `dimensions: EMBED_DIM` and at most `EMBED_BATCH_SIZE` texts. There is no fallback to another embedding model. The free quota counts each text as a request, so the two keys have different jobs (D-017):
+  - **Questions** (one text each) use `EMBED_API_KEY` first. They move to `EMBED_PAID_API_KEY` when the free key has embedded `GLOBAL_EMBED_CALLS_PER_DAY` texts today, when it has embedded `EMBED_FREE_TEXTS_PER_MINUTE` texts in the last 60 seconds, or when it answers HTTP 429. A question never waits for the free key. The 60-second count lives in Postgres, like the other counters.
+  - **Indexing** (seed and trial uploads) uses `EMBED_PAID_API_KEY` only, and its cost counts toward `PAID_DAILY_CAP_USD`.
 - **Judges** for the evaluation come from `JUDGE_SLOTS`, same shape, two slots from different providers. There is no global output limit for judges, so each judge slot sets `max_output_tokens`.
 
 Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002). Free slots: `free-gemini`, `free-groq`; paid slot: `paid-gemini`; embeddings: `gemini-embedding-001` on the free and paid Google keys; judges: `judge-groq` and `judge-gemini`. T-004 confirmed each slot and dropped `free-openrouter` (D-016).
 
 ## 8. Ingestion and widget
 
-**Ingestion.** Validate (order in R-SBX-03) → extract text per page → split each page into chunks of about `CHUNK_CHARS` with `CHUNK_OVERLAP` → embed in batches → store. The worker is a loop inside the API process: it takes one `pending` document at a time with `FOR UPDATE SKIP LOCKED`, and once an hour deletes expired sandboxes.
+**Ingestion.** Validate (order in R-SBX-03) → extract text per page → split each page into chunks of about `CHUNK_CHARS` with `CHUNK_OVERLAP` → embed in batches on the paid key (section 7) → store. The worker is a loop inside the API process: it takes one `pending` document at a time with `FOR UPDATE SKIP LOCKED`, and once an hour deletes expired sandboxes.
 
 **Widget.** `GET /widget.js` is plain JavaScript with no dependencies. It reads `data-assistant` from its own tag, adds a launcher, and opens an iframe to `/embed/<key>`. The embed page sends `Content-Security-Policy: frame-ancestors` built from the tenant's `allowed_origins`.
 
@@ -161,9 +163,10 @@ Every limit is a key. The defaults below are development defaults; production va
 | `QUESTION_MAX_CHARS` | 500 | |
 | `ANSWER_MAX_OUTPUT_TOKENS` | 600 | |
 | `GLOBAL_LLM_CALLS_PER_DAY` | 410 | 70% of the real free daily limit (`provider-limits.md`) |
-| `GLOBAL_EMBED_CALLS_PER_DAY` | 700 | 70% of the real free daily limit (`provider-limits.md`) |
+| `GLOBAL_EMBED_CALLS_PER_DAY` | 700 | Texts embedded with the free key per day, 70% of its real daily limit (`provider-limits.md`, D-017) |
+| `EMBED_FREE_TEXTS_PER_MINUTE` | 90 | Texts embedded with the free key per 60 seconds, 90% of its real limit (D-017) |
 | `GLOBAL_UPLOADS_PER_DAY` | 60 | |
-| `GLOBAL_UPLOAD_CHARS_PER_DAY` | 6000000 | |
+| `GLOBAL_UPLOAD_CHARS_PER_DAY` | 5000000 | Keeps a full day of indexing on the paid key under half of `PAID_DAILY_CAP_USD` (D-017) |
 | `PAID_DAILY_CAP_USD` | 0.50 | |
 | `PAID_MAX_REQUEST_USD` | 0.01 | |
 | `LLM_SLOTS`, `LLM_PIN_SLOT`, `LLM_SLOT_COOLDOWN_SECONDS` | — | Section 7 |
