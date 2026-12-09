@@ -1,12 +1,12 @@
 # T-012 — Tenant resolution, visitor tokens, Turnstile
 
-- **Status:** ready-for-review
+- **Status:** changes-requested
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
 - **Reviewer:** AGY
 - **Branch:** `feat/T-012-visitor-tokens`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 - **Depends on:** T-011
 
 ## Spec (writer)
@@ -89,3 +89,72 @@ These two calls reached Cloudflare's real siteverify endpoint with its public te
 - Reviewer, please look first at: `verify_token` (every malformed shape returns `None`; constant-time comparison), the dependency order (token before key, so key existence does not leak without a token), and fail-closed `verify_turnstile`.
 
 ## Review (reviewer)
+
+Round 1, on commit `c90217f`.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-ABU-01` | fail | Core flow matches spec: `POST /v1/visitors` (`apps/api/app/main.py:58-73`), `require_visitor` (`:80-92`), and `tenant_connection` depending on `require_visitor` (`:95-98`) so the token is verified before key resolution; 120 tests and the live Cloudflare test-secret checks (`1x…AA` -> 201, `2x…AA` -> 403) passed in the implementer's PG 18 / stack runs. Fails on `major` findings 1–3: `verify_token` raises `TypeError` (HTTP 500 instead of 401) on non-ASCII signature bytes (`apps/api/app/visitors.py:29`), `verify_turnstile` does not fail closed on `http.client.HTTPException` (`apps/api/app/turnstile.py:21`), and `Settings` accepts blank `SESSION_SECRET=""` / `TURNSTILE_SECRET=""` (`apps/api/app/config.py:10-11`). |
+| `R-WID-03` (API part) | pass | `POST /v1/visitors` returns `{"visitor_token": ...}` in the JSON body (`main.py:73`), `require_visitor` reads `Authorization: Bearer <token>` (`main.py:81,84-85`), and no file under `apps/api/app/` sets a cookie (verified across `apps/api/app/*.py`, `test_a_passing_challenge_issues_a_visitor_token` and `test_assistant_config_returns_only_public_fields` in the PG 18 run, and the stack check). |
+| `R-ABU-03` (helper & storage) | fail | `hash_ip` (`visitors.py:34-37`) derives a daily key from `SESSION_SECRET` and `ip-hash:<YYYY-MM-DD>` and HMAC-SHA256 hashes the IP (`test_ip_hash_is_keyed_and_changes_every_day` passed locally); `create_visitor` (`main.py:70`) writes `hash_ip(client_ip, settings.session_secret, now.date())`. Fails on `major` finding 4: no test inspects `visitor.ip_hash` in Postgres after `POST /v1/visitors`, so storing the clear IP would still pass every test. |
+| `R-OPS-04` / Settings & config (Spec item 3) | fail | `SESSION_SECRET` and `TURNSTILE_SECRET` are listed empty in `.env.example:24-29` with the Cloudflare test-secret comment (`test_every_setting_is_listed` passed locally), required via `${KEY:?…}` in `docker-compose.yml:34-35`, and set with test values in `.github/workflows/ci.yml:39-41`; `R-TEN-05` static checks (`test_isolation.py`) still pass locally. Fails on `major` finding 3 (`config.py:10-11` accepts empty strings outside Docker Compose). |
+| Tenant resolution & `GET /v1/assistants/{key}` (Arch §3, §6; Spec item 4) | fail | `tenant_connection` (`main.py:95-106`) connects as `app`, calls `resolve_tenant(key)` returning uniform 404 for unknown/expired keys, calls `set_tenant`, and yields the transactional connection; `assistant_config` (`main.py:112-123`) queries only `name, default_locale, modules` under RLS and serializes only the four public fields (`AssistantConfig`, `:51-55`). Fails on `major` finding 5 (untested empty-`modules` default / active-sandbox route path and untested `turnstile.py` branches). |
+
+**Diff hygiene.** Checked `git diff origin/main...HEAD` and `git diff 78910d4..c90217f`: acceptance tests in `apps/api/tests/` were not modified during implementation; no real secrets (only Cloudflare's public documented test keys and dummy test strings); no new dependencies (`pyproject.toml` and `uv.lock` untouched); no edits to `docs/spec/*` or `docs/decisions.md`; no hard-coded limits (`TIMEOUT_SECONDS = 5` is a module constant per spec item 2); no HTML rendering; no cookies set.
+
+**Commands run by the reviewer.**
+```
+repo root> uv run --directory apps/api ruff check .
+All checks passed!
+
+repo root> uv run --directory apps/api ruff format --check .
+16 files already formatted
+
+repo root> uv run --directory apps/api pytest tests/test_env_example.py tests/test_health.py tests/test_migrate.py -v
+25 passed, 1 warning in 0.48s
+
+repo root> uv run --directory apps/api pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+5 passed, 44 deselected, 1 error in 0.37s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv run --directory apps/api pytest tests/test_visitors.py -k "round_trip or tampered or another_secret or ip_hash or turnstile" -v
+18 passed, 14 deselected, 1 warning in 0.45s
+
+repo root> uv run --directory apps/api pytest -q
+48 passed, 1 warning, 72 errors in 1.59s
+(all 72 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 48 + 72 = 120 total tests, matching the implementer's PG 18 run)
+
+# Reproducer for Finding 1 (non-ASCII signature in verify_token and ASGI Latin-1 Bearer header):
+repo root> verify_token(f"v1.{uuid.uuid4()}.1.\xe9", "secret")
+TypeError: comparing strings with non-ASCII characters is not supported
+
+repo root> ASGI GET /v1/assistants/pk_x with header (b"authorization", b"Bearer v1.<uuid>.1.\xe9")
+EXCEPTION: TypeError comparing strings with non-ASCII characters is not supported
+status: 500, body: b'Internal Server Error'
+
+# Reproducer for Finding 2 (http.client.HTTPException in verify_turnstile):
+repo root> verify_turnstile with urlopen raising IncompleteRead / BadStatusLine
+BOOM IncompleteRead -> IncompleteRead: IncompleteRead(5 bytes read)
+BOOM BadStatusLine -> BadStatusLine: garbage
+
+# Reproducer for Finding 3 (blank secrets accepted by Settings):
+repo root> Settings(database_url="postgresql://x/y", session_secret="", turnstile_secret="")
+Settings(database_url='postgresql://x/y', session_secret='', turnstile_secret='')
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres, reach Cloudflare, or read `.env` in this sandbox. The 72 database tests (`120 passed in 5.21s`) and the two live Cloudflare `siteverify` stack calls were judged from the implementer's handoff output above; for Round 2, please paste the full `uv run pytest` output (including all new rework tests) against `pgvector/pgvector:0.8.7-pg18`.
+
+**Findings.**
+- `major` — `verify_token` raises `TypeError` on non-ASCII signature strings, returning HTTP 500 instead of 401 (`apps/api/app/visitors.py:22,29`, `apps/api/app/main.py:85`). Spec item 1 requires `verify_token` to return `None` and never raise on any malformed input, and `R-ABU-01` / spec item 4 require malformed `Authorization: Bearer` tokens to return 401 with `WWW-Authenticate: Bearer`. Because Python's `hmac.compare_digest` rejects non-ASCII `str` values with `TypeError`, passing `v1.<uuid>.1.é` (or sending valid HTTP/1.1 Latin-1 obs-text bytes like `0xe9` in an `Authorization` header, which ASGI/Starlette decodes as `latin-1`) crashes with `TypeError` and yields HTTP 500. Relatedly, `parts[2].isdigit()` (`:22`) accepts non-ASCII Unicode digits such as `"²"` and `"٣"` (`int("²")` raises `ValueError`). Rework: enforce ASCII on `parts[2]` and `parts[3]` (e.g. `parts[2].isascii() and parts[2].isdigit()` and `parts[3].isascii()`, or compare encoded bytes) so `verify_token` never raises on any `str`, and add tests for non-ASCII signatures (unit and route/ASGI) and Unicode digits in `issued_at`.
+- `major` — `verify_turnstile` does not fail closed on `http.client.HTTPException` (`apps/api/app/turnstile.py:21`). Spec item 2 requires any network error, timeout, or unreadable answer to return `False`. `urlopen` (`AbstractHTTPHandler.do_open` calls `h.getresponse()` outside its `except OSError`) and `response.read()` raise `http.client.HTTPException` subclasses — notably `IncompleteRead` (truncated response body) and `BadStatusLine` — which inherit from `Exception`, not `OSError` or `ValueError`, causing an unhandled 500 on `POST /v1/visitors`. Rework: catch `http.client.HTTPException` alongside `(OSError, ValueError)` and add tests for `IncompleteRead` / `BadStatusLine`.
+- `major` — `Settings` accepts blank `SESSION_SECRET=""` and `TURNSTILE_SECRET=""` (`apps/api/app/config.py:10-11`). `.env.example:25,29` leaves both keys empty, and `AGENTS.md` §8 runs the API/tests locally with `--env-file ../../.env`. While `docker-compose.yml:34-35` guards against empty values with `${KEY:?…}`, running outside Docker Compose with an unfilled `SESSION_SECRET=` succeeds silently and signs/verifies every visitor token with an empty HMAC key `b""` (trivial forgery) and hashes IPs with an empty master key. Rework: reject empty or whitespace-only `session_secret` and `turnstile_secret` in `Settings` (matching `migrate.py:178`) and add a unit test confirming blank values fail validation.
+- `major` — Untested `R-ABU-03` storage wiring in `POST /v1/visitors` (`apps/api/app/main.py:70`, `apps/api/tests/test_visitors.py:196-209`). `test_a_passing_challenge_issues_a_visitor_token` checks only `visitor_count(db) == before + 1` and never reads the stored `visitor.ip_hash` column. Writing the clear `client_ip` directly into `visitor.ip_hash` would violate `R-ABU-03` while passing all 120 tests. Rework: add a test (without editing existing acceptance tests) asserting that the inserted `visitor` row's `ip_hash` equals `hash_ip(client_ip, SECRET, today_utc)` and does not contain the clear client IP.
+- `major` — Untested branches introduced by this task (`AGENTS.md` §4):
+  1. `apps/api/app/turnstile.py:15-16,20,25`: no test asserts that `remoteip` is included in the POST body when given and omitted when `None` (deleting lines 15–16 leaves every test green); no test passes unreadable bytes through `response.read()` -> `json.loads` or checks non-dict JSON (`[]`, `true`, `null`) and non-bool truthy `"success"` (`{"success": 1}`, `{"success": "true"}`, `{}`).
+  2. `apps/api/app/main.py:113-123`: no test exercises `GET /v1/assistants/{key}` when `modules` omits `suggested_questions` / `notices` (the spec's "empty when absent" requirement) or for an active sandbox tenant (which uses the schema default `modules = '{}'`).
+  Rework: add targeted tests for these branches without editing or weakening existing acceptance tests.
+- `minor` — `assistant_config` (`apps/api/app/main.py:115-123`) unpacks `connection.execute(...).fetchone()` without a `None` guard (under `READ COMMITTED`, a sandbox deleted between `resolve_tenant` and `SELECT ... FROM tenant` would raise `TypeError` / 500 instead of 404) and uses `modules.get("suggested_questions", [])` (an explicit JSON `null` would fail Pydantic `list[str]` validation with 500 instead of falling back via `or []`).
+- `minor` — `require_visitor` (`apps/api/app/main.py:85`) checks `scheme == "Bearer"` case-sensitively, whereas RFC 9110 §11.1 / RFC 6750 defines HTTP authentication schemes as case-insensitive (`scheme.lower() == "bearer"`).
+- `minor` — `main.py:67,88,101` calls `psycopg.connect(settings.database_url)` without `connect_timeout=CONNECT_TIMEOUT_SECONDS` (unlike `apps/api/app/db.py:8`).
+
+**Verdict.** changes-requested
