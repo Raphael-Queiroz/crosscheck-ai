@@ -39,6 +39,7 @@ jobs:
       SESSION_SECRET: ci-session-secret-not-used-anywhere-else
       # Cloudflare documented Turnstile test secret (always passes); tests replace the call anyway.
       TURNSTILE_SECRET: 1x0000000000000000000000000000000AA
+      VISITOR_TOKEN_TTL_HOURS: "24"
     defaults:
       run:
         working-directory: apps/api

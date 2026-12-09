@@ -85,7 +85,13 @@ def require_visitor(
     """The visitor of a valid `Authorization: Bearer` token (R-ABU-01), or 401."""
     scheme, _, token = (authorization or "").partition(" ")
     visitor_id = (
-        verify_token(token, settings.session_secret) if scheme.lower() == "bearer" else None
+        verify_token(
+            token,
+            settings.session_secret,
+            max_age_seconds=settings.visitor_token_ttl_hours * 3600,
+        )
+        if scheme.lower() == "bearer"
+        else None
     )
     if visitor_id is None:
         raise _unauthorized()

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import time
 import uuid
 from datetime import date
 
@@ -16,8 +17,13 @@ def issue_token(visitor_id: uuid.UUID, secret: str, issued_at: int) -> str:
     return f"{payload}.{_sign(secret, payload)}"
 
 
-def verify_token(token: str, secret: str) -> uuid.UUID | None:
-    """The visitor id of a well-formed token signed with `secret`, otherwise None."""
+def verify_token(
+    token: str, secret: str, *, max_age_seconds: int | None = None, now: int | None = None
+) -> uuid.UUID | None:
+    """The visitor id of a well-formed token signed with `secret`, otherwise None.
+
+    With `max_age_seconds`, the token is valid only while `now - issued_at < max_age_seconds`.
+    """
     # compare_digest raises on non-ASCII str, and some non-ASCII digits pass isdigit().
     if not token.isascii():
         return None
@@ -31,6 +37,10 @@ def verify_token(token: str, secret: str) -> uuid.UUID | None:
     expected = _sign(secret, ".".join(parts[:3]))
     if not hmac.compare_digest(expected, parts[3]):
         return None
+    if max_age_seconds is not None:
+        current = int(time.time()) if now is None else now
+        if current - int(parts[2]) >= max_age_seconds:
+            return None
     return visitor_id
 
 

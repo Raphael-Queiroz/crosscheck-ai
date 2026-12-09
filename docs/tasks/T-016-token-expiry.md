@@ -1,6 +1,6 @@
 # T-016 — Visitor token expiry
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -41,5 +41,26 @@ Before the change: 28 failed, 124 passed. The failures are `Extra inputs are not
 No questions. Writer and implementer are the same agent on this critical task (`AGENTS.md`, section 2); AGY reviews.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/config.py` — `visitor_token_ttl_hours: int`, refused when not positive.
+- `apps/api/app/visitors.py` — `verify_token` takes keyword-only `max_age_seconds` and `now`; the age check runs after the signature check; valid while `now - issued_at < max_age_seconds`.
+- `apps/api/app/main.py` — `require_visitor` passes `max_age_seconds = visitor_token_ttl_hours * 3600`.
+- `.env.example`, `docker-compose.yml` (`:?`), `.github/workflows/ci.yml` (`"24"`) — the new key.
+
+**Verification output.** Throwaway `pgvector/pgvector:0.8.7-pg18`, the T-010 keys.
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 16 files already formatted
+apps/api> uv run pytest -q             -> 152 passed in 6.53s
+```
+Drill: with `max_age_seconds` removed from `require_visitor`, `tests/test_visitors.py` gives `2 failed, 62 passed` (`test_an_expired_token_gets_a_401_on_a_tenant_route`, `test_the_ttl_comes_from_settings`). Restored afterwards.
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- `docker-compose.prod.yml` does not pass `SESSION_SECRET`, `TURNSTILE_SECRET` or this key yet (nor did T-012); production configuration is M5 and an owner gate.
+- An `issued_at` in the future (clock moved back) counts as young; only the server can sign one.
+- Reviewer, please look first at the boundary (`>=` means exactly the TTL is expired) and that the signature is checked before the age.
 
 ## Review (reviewer)
