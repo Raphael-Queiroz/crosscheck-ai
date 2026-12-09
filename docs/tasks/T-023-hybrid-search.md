@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** in-progress (spec check)
+- **Status:** in-progress (implementation: the writer answered the spec check by editing the Spec section; build it and fill the Handoff)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -27,7 +27,7 @@
 2. Module `apps/api/app/search.py`:
    - `Hit`: frozen dataclass with `chunk_id`, `document_id`, `title`, `revision`, `page`, `ordinal`, `text`, `similarity` (cosine similarity of that chunk to the question vector, set for every hit, also one found only by keyword) and `score` (its fused score).
    - `SearchResult`: frozen dataclass with `hits: list[Hit]` and `best_similarity: float | None` (the highest cosine similarity among the tenant's searchable chunks, `None` when there is none).
-   - `search(connection, tenant_id, *, query, query_vector, embedding_model, top_k, candidates, rrf_k) -> SearchResult`. `connection` is an `app`-role connection not in autocommit; `search` calls `set_tenant` itself and also filters on `tenant_id` in SQL. It considers only chunks of documents with `status = 'ready'`. The full-text list: chunks whose `tsv` matches `websearch_to_tsquery('simple', query)`, ordered by `ts_rank_cd` (a query with no words gives an empty list, never an error). The vector list: chunks with `embedding_model = embedding_model` and a non-null embedding, ordered by cosine distance. Each list keeps its first `candidates`; a chunk's score is the sum over the lists it appears in of `1 / (rrf_k + rank)`, ranks counted from 1; hits are ordered by score (ties: higher similarity first, then `chunk_id`) and cut to `top_k`. Read-only: no write.
+   - `search(connection, tenant_id, *, query, query_vector, embedding_model, top_k, candidates, rrf_k) -> SearchResult`. `connection` is an `app`-role connection not in autocommit; `search` calls `set_tenant` itself and also filters on `tenant_id` in SQL. It considers only chunks of documents with `status = 'ready'` whose `embedding` is not null and whose `embedding_model = embedding_model`, in both lists (spec check 1: so every hit has a comparable similarity; chunks of another model wait for `reembed`). The full-text list: chunks whose `tsv` matches `websearch_to_tsquery('simple', query)`, ordered by `ts_rank_cd` (a query with no words gives an empty list, never an error). The vector list: those chunks ordered by cosine distance. Within each list, ranks are sequential (`ROW_NUMBER()`), ties broken by `chunk_id` ascending (spec check 2). Each list keeps its first `candidates`; a chunk's score is the sum over the lists it appears in of `1 / (rrf_k + rank)`, ranks counted from 1; hits are ordered by score (ties: higher similarity first, then `chunk_id` ascending) and cut to `top_k`. Read-only: no write.
    - `lacks_evidence(result, min_similarity) -> bool`: `True` when `best_similarity` is `None` or strictly below `min_similarity`.
 3. `Settings` (`apps/api/app/config.py`): `retrieval_top_k = 8`, `retrieval_candidates = 30`, `retrieval_rrf_k = 60`, each a positive integer. Add the three keys to `.env.example` with a comment and no value. `RETRIEVAL_MIN_SIMILARITY` is not added in this task (its value is unknown until T-029).
 
@@ -50,6 +50,11 @@ If headless mode cannot reach Postgres, say so in the Handoff with the non-datab
 - Any change to `apps/api/app/ingest.py`. Any provider call.
 
 ## Spec check (implementer, before any code)
+
+1. **Keyword-only hit without a comparable vector.** The full-text list does not filter on `embedding_model` or `embedding IS NOT NULL` (only the vector list does), while `chunk.embedding` and `chunk.embedding_model` are nullable in `0001_initial.sql` and D-023 says vectors from another model are not comparable. Meanwhile, `Hit.similarity` says cosine similarity is "set for every hit, also one found only by keyword". If a `ready` chunk matches full-text search but has `embedding IS NULL` or `embedding_model != embedding_model`, which behavior is intended?
+   - **(a)** Keep it in the full-text list with `Hit.similarity: float | None = None` (sorting `NULLS LAST` on score ties, before `chunk_id`), or
+   - **(b)** Also require `embedding_model = embedding_model AND embedding IS NOT NULL` in the full-text list so every hit has a comparable `float` similarity.
+2. **Ties within each candidate list.** When chunks tie on `ts_rank_cd` or cosine distance (as in `test_results_are_capped_at_top_k_and_ordered_by_score`), should per-list ranks be sequential (`ROW_NUMBER()`, deterministic tie-break on `chunk_id ASC`) or shared (`RANK()`)? Also confirming the final `chunk_id` tie-breaker is ascending (`chunk_id ASC`).
 
 ## Handoff (implementer)
 
