@@ -20,6 +20,19 @@ The rows below are the **active** slots confirmed by T-004 on 2026-12-08 (run 1 
 |---|---|---|---|---|---|---|---|
 | `free-openrouter` | OpenRouter, free variants (<10 credits) | `OPENROUTER_API_KEY` | `nvidia/nemotron-3.5-super-vl:free` | `https://openrouter.ai/api/v1` | 20 | 50 (resets 00:00 UTC) | Fails structured output at `max_tokens=600` even with `reasoning: {"effort": "low"}`: 0/5 Q-A and 1/5 Q-B valid (9/10 `finish_reason: length`, reasoning consuming the budget). In the `max_tokens=1,500` probe it still failed 2/3 on Q-A (`length`, 1,500/1,500 reasoning, empty content) with median latency 14.8 s (18.1 s on the lone passing run) and 9.2 s on Q-B (3/3 `stop`), far above D-003's ~5 s non-streaming threshold. |
 
+### Third free provider candidates (T-021, 2026-12-09)
+
+Run with `uv run spikes/provider_smoke.py --slots free-openrouter-muse,free-openrouter-particle --skip-embeddings --max-paid 0` (same prompts as T-004; 0 paid calls). Both on OpenRouter free variants (`OPENROUTER_API_KEY`, 20 RPM, 50 RPD shared by all `:free` models of the account, resets 00:00 UTC), `reasoning: {"effort": "low"}`.
+
+| Candidate | Model | Mode / `max_tokens` | Valid / N | Quotes (lit / norm) | `finish_reason` | Median latency | Median tokens in / out (reasoning) | Result |
+|---|---|---|---|---|---|---|---|---|
+| `free-openrouter-muse` | `meta/muse-ember-1.1:free` | Q-A / 600 | 0/5 | 0/5 / 0/5 | `length: 5` | 2,471 ms | 1,727 / 600 (548) | Fails at 600: reasoning uses the budget |
+| `free-openrouter-muse` | `meta/muse-ember-1.1:free` | Q-A / 1,500 | 3/3 | 3/3 / 3/3 | `stop: 3` | 2,442 ms | 1,727 / 959 (691) | Passes |
+| `free-openrouter-muse` | `meta/muse-ember-1.1:free` | Q-B / 600 | 5/5 | 4/5 / 4/5 | `stop: 5` | 1,740 ms | 1,843 / 481 (348) | Passes |
+| `free-openrouter-particle` | `particle-ai/particle-1:free` | Q-A, Q-B / 600 | 0/10 | — | HTTP 429 ×10 ("Provider returned error") | — | — | Not measurable: the upstream provider refused every call |
+
+**Outcome.** `free-openrouter-muse` works as a third free slot only with its own `max_output_tokens` = 1,500 (T-021 supports per-slot limits); latency is about 2.4 s, under D-003's 5 s. Its capacity is small (50 requests per day). Adding it to `LLM_SLOTS`, with that output limit, and recomputing `GLOBAL_LLM_CALLS_PER_DAY` is an owner decision (limit change, `AGENTS.md` section 6). `free-openrouter-particle` is not added; it can be re-tested another day.
+
 ## Embeddings (`EMBED_*`)
 
 One model, free key first and paid key second (`R-LLM-05`).
