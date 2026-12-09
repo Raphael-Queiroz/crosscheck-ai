@@ -49,7 +49,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | done | 1 |
 | T-022 | Ingestion worker and document states | R-ING-03..05 | no | done | 0 |
 | T-023 | Hybrid search | R-RET-01..03 | no | done | 0 |
-| T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | spec-ready | 0 |
+| T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | in-progress | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | todo | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | todo | 0 |
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | todo | 0 |

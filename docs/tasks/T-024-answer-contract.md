@@ -1,6 +1,6 @@
 # T-024 — Answer generation contract and prompt
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -78,6 +78,8 @@ No configuration key is added. `generate_answer` reads nothing from the environm
 - Any change to `providers.py`, `search.py` or the prompt beyond the text above. Any paid call.
 
 ## Spec check (implementer, before any code)
+
+No questions.
 
 ## Handoff (implementer)
 
