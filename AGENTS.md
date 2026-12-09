@@ -97,6 +97,7 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/api` | `uv run python -m app.ingest reembed <tenant-slug>` | Re-embed all chunks of a tenant (`R-ING-05`) |
 | `apps/api` | `uv run python -m app.golden_check ../../eval/golden/<tenant>.jsonl --pdf-dir <dir>` | Check a golden set (`R-EVL-02`) |
 | `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env pytest`) |
+| `apps/api` | `CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py` | Live answer-contract tests on free slots only (`R-ANS-08`, `R-LNG-01`; on Windows set `CROSSCHECK_LIVE_TESTS=1` first; ~4 to 8 calls, US$ 0; not run by CI) |
 | `apps/web` | `npm ci` | Install dependencies |
 | `apps/web` | `npm run lint` | Lint |
 | `apps/web` | `npm run typecheck` | Types |

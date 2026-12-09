@@ -1,6 +1,6 @@
 # T-024 — Answer generation contract and prompt
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -82,5 +82,80 @@ No configuration key is added. `generate_answer` reads nothing from the environm
 No questions.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/answer.py` — new module implementing the T-024 answer contract:
+  - `ANSWER_SCHEMA`: exact T-004 JSON schema passed to `ProviderLayer.generate`.
+  - `SYSTEM_PROMPT`: exact prompt text from the spec joined with `\n` and no trailing newline.
+  - `Citation`, `Statement`, `Answer`: strict Pydantic v2 models (`ConfigDict(extra="forbid", strict=True)`) requiring non-blank `quote`, `text`, and `language` after `.strip()` while preserving values verbatim (no stripping, no case change) and allowing empty `citations`, arbitrary integer `chunk`, and `answerable: false` with statements for T-025 to verify.
+  - `build_messages(question, hits) -> list[dict]`: two messages (`system` with `SYSTEM_PROMPT`, `user` with `json.dumps({"question": ..., "chunks": [{"chunk": n, "document": hit.title, "page": hit.page, "text": hit.text}, ...]}, ensure_ascii=False)` numbered from 1 in `hits` order).
+  - `parse_answer(content) -> Answer | None`: strict JSON validation via `Answer.model_validate_json` with no cleanup; returns `None` on non-strings, invalid JSON, or schema mismatches.
+  - `AnswerResult`: frozen dataclass with `outcome: Literal["ok", "invalid", "limit_reached", "error"]`, `answer: Answer | None`, and `generations: tuple[Generation, ...]`.
+  - `generate_answer(layer, question, hits, slots=None) -> AnswerResult`: raises `ValueError` before any call when `hits` is empty; calls `layer.generate(messages, ANSWER_SCHEMA, slots)`; returns `limit_reached` or `error` immediately with no retry; retries once with the exact same request when an `ok` generation fails `parse_answer`, returning the second call's outcome (`ok`, `invalid`, `limit_reached`, or `error`) and recording every `Generation` in order (`MAX_ATTEMPTS = 2`, `R-ANS-05`). Reads nothing from the environment.
+- `apps/api/tests/test_answer_live.py` — live test module skipped as a whole unless `CROSSCHECK_LIVE_TESTS=1` (not run by CI). Loads `ProviderSettings()` from the environment, selects only slots of `llm_slots` with `paid == false`, asserts `not slot.paid`, exposes only that free slot's `api_key_env` in `ProviderLayer.environ`, attaches `_FailUsageStore` (fails the test if any `UsageStore` method is called), and calls `generate_answer(layer, question, hits, slots=[slot])` for Case 1 (prompt injection, `R-ANS-08`) and Case 2 (Portuguese question on English chunks, `R-LNG-01`).
+- `apps/api/tests/test_answer_unit.py` — 29 unit tests covering verbatim whitespace/casing preservation, strict-type edge cases (including `1.0`, `1e2`, `false`, `null`, extra citation key, leading/trailing prose, UTF-8 BOM, non-strings), zero/negative chunks, direct Pydantic validation, `build_messages` sequence/Unicode handling, frozen `AnswerResult`, `error` on retry, `ok` with `content=None`, end-to-end integration with `ProviderLayer` + `StubTransport`, and `_free_slots` / `_build_free_layer` / `_FailUsageStore` guardrails.
+- `AGENTS.md` — added the live test command row in section 8 (`CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py`).
+
+**Verification output.**
+- `Set-Location apps/api; uv run pytest tests/test_answer.py` (exit 0):
+  ```
+  tests\test_answer.py ....................................                [100%]
+
+  ============================= 36 passed in 0.27s ==============================
+  ```
+- `Set-Location apps/api; uv run ruff check .` and `uv run ruff format --check .` (exit 0):
+  ```
+  All checks passed!
+  41 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env pytest` (exit 1 — headless sandbox cannot read `.env` or reach Postgres):
+  ```
+  error: Failed to read environment file `../../.env`: Acesso negado. (os error 5)
+  ```
+- `Set-Location apps/api; uv run pytest tests/test_answer.py tests/test_answer_unit.py tests/test_answer_live.py tests/test_search_unit.py tests/test_search.py::test_evidence_is_lacking_only_below_the_threshold tests/test_search.py::test_retrieval_settings_have_their_defaults tests/test_search.py::test_retrieval_settings_must_be_positive tests/test_env_example.py tests/test_health.py tests/test_migrate.py tests/test_chunking.py tests/test_chunking_unit.py tests/test_golden_check.py tests/test_golden_check_unit.py tests/test_ingest_unit.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example tests/test_isolation.py::test_settings_hold_no_admin_or_maintenance_credentials tests/test_isolation.py::test_only_the_migration_command_reads_admin_or_maintenance_credentials tests/test_isolation.py::test_migrate_refuses_an_admin_url_that_uses_an_application_role` (exit 0):
+  ```
+  tests\test_answer.py ....................................                [  8%]
+  tests\test_answer_unit.py .............................                  [ 15%]
+  tests\test_answer_live.py ss                                             [ 15%]
+  tests\test_search_unit.py .............................................. [ 26%]
+  .......                                                                  [ 28%]
+  tests\test_search.py .......                                             [ 30%]
+  tests\test_env_example.py .                                              [ 30%]
+  tests\test_health.py ..                                                  [ 31%]
+  tests\test_migrate.py ......................                             [ 36%]
+  tests\test_chunking.py .....................                             [ 41%]
+  tests\test_chunking_unit.py ............................................ [ 51%]
+  ......                                                                   [ 53%]
+  tests\test_golden_check.py .....................................         [ 62%]
+  tests\test_golden_check_unit.py ...............................          [ 69%]
+  tests\test_ingest_unit.py .................................              [ 77%]
+  tests\test_providers.py ...........................................      [ 87%]
+  tests\test_providers_unit.py ........................................... [ 97%]
+  ...                                                                      [ 98%]
+  tests\test_providers_db.py .                                             [ 98%]
+  tests\test_isolation.py .....                                            [100%]
+
+  ================== 417 passed, 2 skipped, 1 warning in 3.44s ==================
+  ```
+- `Set-Location apps/api; uv run pytest --collect-only -q` (exit 0):
+  ```
+  598 tests collected in 1.03s
+  ```
+- Collection check of `tests/test_answer_live.py` with `CROSSCHECK_LIVE_TESTS=1` and synthetic free + paid `LLM_SLOTS` (zero network calls, exit 0):
+  ```
+  tests/test_answer_live.py::test_injection_in_chunk_does_not_override_rules[free-gemini]
+  tests/test_answer_live.py::test_injection_in_chunk_does_not_override_rules[free-groq]
+  tests/test_answer_live.py::test_cross_language_question_uses_question_language[free-gemini]
+  tests/test_answer_live.py::test_cross_language_question_uses_question_language[free-groq]
+
+  4 tests collected in 0.22s
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- Headless sandbox mode cannot read `.env` (`os error 5`) or reach Postgres, so the full suite with database tests (`uv run --env-file ../../.env pytest`) and the live free-slot test (`CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py`) are left for the reviewer to run.
+- No acceptance tests, `apps/api/app/providers.py`, `apps/api/app/search.py`, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` were modified. Changes are unstaged on `feat/T-024-answer-contract` for the orchestrator to commit.
 
 ## Review (reviewer)
