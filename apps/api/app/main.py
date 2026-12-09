@@ -9,13 +9,14 @@ from typing import Annotated, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.answer import generate_answer
 from app.config import Settings, get_settings
 from app.db import CONNECT_TIMEOUT_SECONDS, ping
+from app.files import RedactFileTokens, read_file_token, signed_url, tenant_file
 from app.logs import configure_logging, tenant_scope
 from app.providers import (
     Generation,
@@ -33,6 +34,9 @@ from app.verify import Outcome, Verified, refuse_no_evidence, verify
 from app.visitors import hash_ip, issue_token, verify_token
 
 configure_logging()
+# D-026 point 5: a signed file link is a credential; keep it out of the access log.
+if not any(isinstance(f, RedactFileTokens) for f in logging.getLogger("uvicorn.access").filters):
+    logging.getLogger("uvicorn.access").addFilter(RedactFileTokens())
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="API")
@@ -378,13 +382,23 @@ def create_message(
             float(cost_usd),
         )
 
+        # D-026 point 4: signed in the response only; the stored message keeps unsigned urls.
+        expires_at = int(time.time()) + settings.visitor_token_ttl_hours * 3600
+
+        def sign(entries: list[dict]) -> list[dict]:
+            return [
+                {**entry, "url": signed_url(entry["url"], tenant_id, secret, expires_at)}
+                for entry in entries
+            ]
+
+        secret = settings.session_secret
         return MessageResponse(
             conversation_id=conversation_id,
             outcome=verified.outcome,
             language=language,
             statements=verified.statements,
-            sources=verified.sources,
-            related=verified.related,
+            sources=sign(verified.sources),
+            related=sign(verified.related),
             usage=MessageUsage(
                 latency_ms=latency_ms,
                 tokens_in=tokens_in,
@@ -393,3 +407,50 @@ def create_message(
                 provider_slot=provider_slot,
             ),
         )
+
+
+FILE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+}
+
+
+@app.get("/v1/documents/{document_id}/file")
+def document_file(document_id: uuid.UUID, settings: SettingsDep, t: str = "") -> FileResponse:
+    """The PDF behind a signed link (D-026); every refusal is the same 404."""
+    tenant_id = read_file_token(t, document_id, settings.session_secret, int(time.time()))
+    if tenant_id is None:
+        raise HTTPException(status_code=404)
+    with psycopg.connect(
+        settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+    ) as connection:
+        set_tenant(connection, tenant_id)
+        # Row-level security limits both tables to the signed tenant.
+        row = connection.execute(
+            """
+            SELECT document.file_path
+            FROM document JOIN tenant ON tenant.id = document.tenant_id
+            WHERE document.id = %s AND document.status = 'ready'
+              AND (tenant.expires_at IS NULL OR tenant.expires_at > now())
+            """,
+            (document_id,),
+        ).fetchone()
+    if row is None or not row[0]:
+        raise HTTPException(status_code=404)
+    with tenant_scope(tenant_id):
+        try:
+            path = tenant_file(settings.data_dir, tenant_id, row[0])
+        except ValueError:
+            logger.warning("document file_path outside its tenant folder: %s", document_id)
+            raise HTTPException(status_code=404) from None
+        if not path.is_file():
+            logger.warning("document file missing on disk: %s", document_id)
+            raise HTTPException(status_code=404)
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        content_disposition_type="inline",
+        filename=f"{document_id}.pdf",
+        headers=FILE_HEADERS,
+    )
