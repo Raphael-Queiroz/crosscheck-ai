@@ -169,12 +169,13 @@ Every limit is a key. The defaults below are development defaults; production va
 | `GLOBAL_UPLOAD_CHARS_PER_DAY` | 5000000 | Keeps a full day of indexing on the paid key under half of `PAID_DAILY_CAP_USD` (D-017) |
 | `PAID_DAILY_CAP_USD` | 0.50 | |
 | `PAID_MAX_REQUEST_USD` | 0.01 | |
-| `LLM_SLOTS`, `LLM_PIN_SLOT`, `LLM_SLOT_COOLDOWN_SECONDS` | — | Section 7 |
-| `LLM_REQUEST_TIMEOUT_SECONDS` | — | Time limit of one provider request (D-021) |
+| `LLM_SLOTS`, `LLM_PIN_SLOT` | — | Section 7 |
+| `LLM_SLOT_COOLDOWN_SECONDS` | 60 | Rest of a slot after a rate limit, server error or no answer (D-022) |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | 10 | Time limit of one provider request (D-021, D-022) |
 | `EMBED_DIM` | 768 | Vector size requested from the embedding model (D-016) |
 | `EMBED_BATCH_SIZE` | 50 | Texts per embedding request; the provider refuses more than 100 (D-016) |
 | `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
-| `EMBED_PAID_PRICE_IN` | — | USD per million input tokens on the paid embedding key; counts toward the paid caps (D-021) |
+| `EMBED_PAID_PRICE_IN` | 0.15 | USD per million input tokens on the paid embedding key; counts toward the paid caps (D-021) |
 | `JUDGE_SLOTS` | — | Section 7 |
 | `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
 | `RETRIEVAL_MIN_SIMILARITY` | TBD after the first evaluation baseline | Evidence threshold |

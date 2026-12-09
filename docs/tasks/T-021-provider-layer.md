@@ -1,6 +1,6 @@
 # T-021 — Provider layer: slots, rotation, cooldown, paid caps, embeddings
 
-- **Status:** ready-for-review (round 2: review the "Rework round 1" part of the Handoff, then append a "Round 2" part to the Review section)
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -226,3 +226,70 @@ Env load with unrelated vars / PgUsageStore SQL spy (UTC conversion, advisory lo
 - `minor` — `urllib_transport` (`apps/api/app/providers.py:136-142`) does not close `HTTPError` (`with error:`) after reading the error body; also `TransportError` fallback from the free key to the paid key in `embed_query` has no dedicated unit test (only 429 and 503 are tested).
 
 **Verdict.** changes-requested
+
+---
+
+Round 2, on commit `059004f`.
+
+**Round 1 findings check.** Verified `git diff 602ba99..HEAD -- apps/api/tests/test_providers.py apps/api/tests/test_providers_db.py apps/api/tests/provider_fakes.py` (empty) and `git show 059004f`: no acceptance test was edited, deleted, skipped, or weakened; rework changes are confined to `apps/api/app/providers.py`, `apps/api/tests/test_providers_unit.py`, `docs/PLAN.md`, and this task file.
+- `blocker` (`_paid_embed` reservation leak on `ProviderError`) — **resolved**: `_paid_embed` (`apps/api/app/providers.py:541-543`) now catches `ProviderError`, calls `self.store.adjust_paid(-reserved, now)`, and re-raises. Covered by `test_every_failed_paid_embedding_releases_its_reservation` (`apps/api/tests/test_providers_unit.py:257-274`: HTTP 400, 401, bad JSON, wrong size) and verified locally via Probe 1 (400, 401, 403, bad JSON, JSON list, wrong dim, wrong count, `TransportError` — `0` micro-USD leaked on every path).
+- `major` (cooldown and daily-quota rest anchored to pre-call `now`) — **resolved**: `_attempt` (`apps/api/app/providers.py:450-468`) keeps pre-call `now` for `release()` and post-call `adjust_paid(..., now)` (preserving same-UTC-day accounting across midnight) and anchors every rest deadline to post-call `self.now()` (`ended`). Covered by `test_rest_starts_when_a_slow_call_ends_and_the_paid_slot_takes_over` (`apps/api/tests/test_providers_unit.py:277-295`: timeout and slow 503) and verified locally via Probes 2 and 2b (slow timeout, slow 503, slow minute/daily 429 across midnight UTC, and paid-slot failure across midnight UTC releasing on the reservation day while resting from call end).
+- `major` (malformed `usage` payloads and extreme `retry-after`/wait values) — **resolved**: `_token_counts` (`apps/api/app/providers.py:281-288`) requires `isinstance(usage, dict)` and plain non-negative ints (`not isinstance(v, bool)`), used by both `_attempt` (`:470-489`) and `_embed_call` (`:562-572`, catching `AttributeError` as well); `_reported_wait_seconds` (`:314`) filters `math.isfinite(wait) and wait > 0`; `_rate_limit_end` (`:359-366`) defaults to 00:00 UTC and catches `OverflowError` on `now + timedelta(seconds=max(waits))`; every failure path in `_attempt` (`:452, 461, 466`) calls `release()` before `_rest(...)`. Covered by `test_malformed_usage_keeps_the_reserved_estimate`, `test_malformed_embedding_usage_keeps_the_reserved_estimate`, and `test_absurd_reported_wait_falls_back_to_midnight_and_releases_the_reservation` (`apps/api/tests/test_providers_unit.py:298-354`), and verified locally via Probes 3–5 (including zero tokens adjusting cleanly to `0`, float tokens keeping the estimate, `8e13` / `999999999999` datetime year-9999 overflow, HTTP-date `retry-after`, and huge Groq/Google wait strings).
+- `minor` (infinite/NaN float configuration values) — **resolved**: `allow_inf_nan=False` added to all 7 float fields on `Slot` and `ProviderSettings` (`apps/api/app/providers.py:47-48, 75-76, 78-79, 84`), covered by `test_infinite_settings_are_refused` and `test_infinite_slot_price_is_refused` (`apps/api/tests/test_providers_unit.py:357-367`), and verified for `inf`, `-inf`, and `nan` on all 7 fields in Probe 6.
+- `minor` (`HTTPError` cleanup and free-key `TransportError` embedding fallback test) — **resolved**: `urllib_transport` (`apps/api/app/providers.py:142-143`) closes `HTTPError` in `finally` (verified even when `error.read()` raises in Probe 7), and `test_question_embedding_moves_to_the_paid_key_when_the_free_key_gives_no_answer` (`apps/api/tests/test_providers_unit.py:370-379`) covers the `TransportError` fallback branch.
+- `minor` (rest keyed by slot name; free-slot failure + paid-cap outcome `error`) — kept intentionally as noted in the Handoff (`R-LLM-06` Stage 1 never sets per-tenant profiles; outcome rule matches Spec line 44 verbatim); non-blocking.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-LLM-01` | pass | One OpenAI-compatible interface (`apps/api/app/providers.py:320-500`) over `urllib.request` (`:125-147`) with no hard-coded provider URLs, models, or keys. `Slot` (`:41-58`) and `ProviderSettings` (`:70-98`) validate slots from configuration, reject all 7 `RESERVED_REQUEST_KEYS` (`:24-26, 52-58`), non-finite floats, empty slot lists, and duplicate names (`:61-67`). Keys are read from `environ` at call time (`:414, 508, 530`) and never logged, returned, or chained on `TransportError` (`:147`). All `R-LLM-01` acceptance and unit tests pass locally. |
+| `R-LLM-02` | pass | Free-slot turn rotation (`:398-402`), 429/5xx/`TransportError` cooldown anchored to post-call `self.now()` (`:450-468`), non-cooling fallback on other 4xx/unusable 200 (`:470-480`), `max(until, current)` rest preservation (`:346-349`), and Groq/Google daily-quota rest parsing with `math.isfinite` and `OverflowError` fallback to 00:00 UTC (`:302-314, 354-366`). All `R-LLM-02` acceptance tests, Round-1 rework tests, and Probes 2–5 pass locally. |
+| `R-LLM-03` | pass | Paid slots run only when every free slot is resting (`:403-404`, verified on slow timeouts via post-call rest). Pre-call worst-case estimation (`:432-436, 533-535`), per-request and UTC-day cap checks (`:368-376`), atomic `PgUsageStore.reserve_paid` (`:181-195`), release on every answer and embedding failure before rest computation (`:438-440, 452, 461, 466, 479, 538-543`), and post-call adjustment only on validated non-negative plain-int usage (`:281-288, 482-489, 544-547`). All non-DB tests and Probes 1–5 pass locally; all 390 tests (including PG concurrency and cap tests) passed in the implementer's PG 18 run. |
+| `R-LLM-04` | pass | `llm_pin_slot` (`:74, 88-98`) coerces blank strings to `None`, validates membership in `llm_slots`, restricts `generate()` to the pinned slot alone when `slots is None` (`:384, 395-396`) with no fallback, and still enforces both paid caps on a pinned paid slot. All `R-LLM-04` acceptance and unit tests pass locally. |
+| `R-LLM-05` | pass | Single embedding model with explicit `dimensions: embed_dim` (`:555`), free key first for `embed_query` (`:504-518`) with immediate paid fallback on 429/5xx/`TransportError` or daily/60-second ceiling exhaustion (`PgUsageStore.reserve_free_embed`, `:207-235`), and paid-only batched `embed_documents` (`:520-527`) preserving `index` order, checking vector count and dimension (`:564-570`), releasing reservations on every failure (`:538-543`), and validating `usage.prompt_tokens` (`:571-572`). All non-DB tests and Probes 1, 3–4 pass locally; DB tests passed in the implementer's PG 18 run. |
+| `R-LLM-06` | pass | `slots_for_profile` (`:101-105`) returns `settings.llm_slots` when `llm_profile is None` and validates non-empty unique-name `list[Slot]` otherwise; `generate(..., slots=...)` replaces global slots and ignores `llm_pin_slot` (`:383-384`); `tenant.llm_profile` is nullable `jsonb` (`apps/api/app/migrations/0001_initial.sql:16`, tested in `tests/test_providers_db.py:24-31`). Non-DB tests pass locally; schema test passed in the implementer's PG 18 run. |
+| `R-ABU-08` (answer output limit) | pass | `max_tokens = slot.max_output_tokens or self.settings.answer_max_output_tokens` (`:419, 427`), defaulting to positive `answer_max_output_tokens` (600) unless overridden by positive `slot.max_output_tokens` (`:50`), with `max_tokens` and `max_completion_tokens` blocked from `reasoning_params` (`:24-26, 52-58`). Acceptance tests pass locally. |
+| `R-OPS-04` & `D-021` (`.env.example`, config separation) | pass | All 14 `ProviderSettings` keys plus `EMBED_API_KEY`, `EMBED_PAID_API_KEY`, and the 4 slot key variables of `provider-limits.md` appear in `.env.example:21-72` with comments and no values (`test_every_provider_setting_is_listed_in_env_example` and `test_every_setting_is_listed` pass locally). `ProviderSettings` is separate from `app.config.Settings` and no limits are hard-coded. |
+| Owner pending items (per-slot reasoning/output, daily-quota rest, third free provider) | pass | `Slot` supports per-slot `reasoning_params` and `max_output_tokens`; daily-quota rest handles Groq/Google waits and 00:00 UTC fallback safely; `spikes/provider_smoke.py:109-132` adds only the two OpenRouter candidate slots (ruff check & format clean); `docs/spec/provider-limits.md:23-35` records the `--max-paid 0` measurements and leaves any slot/limit change to an owner gate, with nothing added to code. |
+
+**Diff hygiene.** Checked `git diff main...HEAD`, `git diff 9f9924a..HEAD`, and `git show 059004f`: no acceptance test was modified, deleted, skipped, or weakened; no secrets in Git or `.env.example`; no new dependencies (`uv.lock` untouched; `apps/api/pyproject.toml` only adds `[tool.ruff.lint.isort] known-first-party = ["app"]` from the writer commit); `docs/spec/*` and `docs/decisions.md` untouched in rework; no hard-coded limits or provider names/URLs in `apps/api/app/providers.py`; no HTML rendering; `R-TEN-05` static checks in `tests/test_isolation.py` pass.
+
+**Commands run by the reviewer.**
+```
+repo root> uv --directory apps/api run ruff check .
+All checks passed!
+
+repo root> uv --directory apps/api run ruff format --check .
+30 files already formatted
+
+repo root> uv --directory apps/api run ruff check ../../spikes/provider_smoke.py
+All checks passed!
+
+repo root> uv --directory apps/api run ruff format --check ../../spikes/provider_smoke.py
+1 file already formatted
+
+repo root> uv --directory apps/api run pytest tests/test_providers.py tests/test_providers_unit.py tests/test_env_example.py tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example -v
+91 passed in 0.39s
+
+repo root> uv --directory apps/api run pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+5 passed, 44 deselected, 1 error in 0.37s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv --directory apps/api run pytest -q
+302 passed, 1 warning, 88 errors in 3.03s
+(all 88 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 302 + 88 = 390 total tests, matching the implementer's PG 18 run)
+
+# Direct reviewer edge-case probes against app.providers (commit 059004f):
+Probe 1 (all paid embed errors release reservation): OK
+Probe 2 (slow calls + midnight rollover): OK
+Probe 2b (paid midnight rollover release + post-call rest): OK
+Probe 3 & 4 (malformed usage + zero tokens on chat & embed): OK
+Probe 5 (extreme retry-after / datetime overflow / huge body wait): OK
+Probe 6 (inf/nan on all float settings & slot prices): OK
+Probe 7 (HTTPError.close() in finally): OK
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres or read `.env` in this sandbox. The 7 Postgres tests in `apps/api/tests/test_providers_db.py` (88 DB tests total; `390 passed, 1 warning in 7.77s` in the post-rework handoff, with `PgUsageStore` unchanged since Round 1) and the Round-1 live `--max-paid 0` third-provider smoke run were judged from the implementer's handoff output, corroborated locally by the exact test count (`302 + 88 = 390`); GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.** None.
+
+**Verdict.** approved
