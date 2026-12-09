@@ -1,6 +1,6 @@
 # T-028 — Evaluation runner, metrics and table
 
-- **Status:** in-progress (spec check)
+- **Status:** in-progress (implementation)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -125,6 +125,31 @@
 - Setting `JUDGE_SLOTS` in `.env`: the owner does that.
 
 ## Spec check (implementer, before any code)
+
+1. **`Verified.dropped_citations` when `answerable=True` ends in `refused_unverified` because every citation failed verification.** Spec item 1 states that `Verified.dropped_citations` "counts the citations of the model's answer that failed verification: the chunk was not sent, or the quote was not found. On a refusal it is `0`." When `result.outcome != "ok"`, `answer is None`, `not answer.answerable`, or `refuse_no_evidence(...)` is called, citation verification does not run and `dropped_citations` is `0` (as checked by `test_eval_db.py:295-296` for `outcome="invalid"`). However, when `answer.answerable` is `True` and every citation fails verification (`apps/api/app/verify.py:126-127`), verification drops those citations and returns `refused_unverified`. In that case, should `Verified.dropped_citations` be:
+   - **(a)** `0`, matching "On a refusal it is `0`" literally (so only `answered` and `partially_verified` can have `dropped_citations > 0`), or
+   - **(b)** the count of citations that failed verification (with `0` only on refusals/errors where citation verification did not run), so `summary["dropped_citations"]` also counts quotes dropped on `refused_unverified` items for T-029?
+2. **Additional diagnostic fields in each item's `result` in `eval/results/<date>-<tenant>.json` (for T-029).** Spec item 3 lists five fields on `result` (`outcome`, `language`, `sources`, `dropped_citations`, `verdicts`), spec item 5 says `items` holds "each golden line plus its `result` and its scores", and spec item 1 defines `PipelineResult(verified, hits, generations, embed_cost)` without `SearchResult.best_similarity`. Because T-029 uses the baseline JSON to choose `RETRIEVAL_MIN_SIMILARITY` (`R-RET-03`), inspect failures/disagreements, and re-check token usage (`docs/spec/provider-limits.md:106`), and `docs/PLAN.md:80` notes that T-028 settles whether hits are wanted on threshold refusals, should `entry["result"]` in the JSON output contain:
+   - **(a)** only the five fields named in spec item 3 (`outcome`, `language`, `sources`, `dropped_citations`, `verdicts`), or
+   - **(b)** those five fields plus T-029 diagnostics — specifically `statements`, `related`, `best_similarity` (added to `PipelineResult` from `SearchResult.best_similarity`), `retrieved` (`chunk_id`, `document_id`, `title`, `page`, `similarity`, `score` for each hit), `judge_reasons` (`{slot: reason | None}`), and `usage` (answer/judge tokens, cost, slot, model, latency) — or a specific subset you name?
+3. **Additional validation on `EvalSettings.judge_slots`.** Spec item 2 requires "Exactly two slots whose `base_url` hosts differ (`R-EVL-05`); otherwise a validation error." Meanwhile, `docs/spec/architecture.md` section 7 (line 130) states: "There is no global output limit for judges, so each judge slot sets `max_output_tokens`" (without it, `ProviderLayer._attempt` at `apps/api/app/providers.py:580` falls back to `ANSWER_MAX_OUTPUT_TOKENS`; both acceptance test files set `max_output_tokens=300`). In addition, `providers.py::_check_slot_list` rejects duplicate slot names (which would overwrite one verdict in `{slot.name: verdict}`), and a `base_url` with no host (`urlsplit(url).hostname is None`) would compare as `None != "<host>"`. Should `EvalSettings` enforce:
+   - **(a)** distinct slot names, non-empty distinct `base_url` hostnames (case-insensitive, `http`/`https`), and `slot.max_output_tokens is not None` on both judge slots (matching `architecture.md` section 7), or
+   - **(b)** distinct slot names and non-empty distinct `base_url` hostnames only (leaving `max_output_tokens` optional, falling back to `ANSWER_MAX_OUTPUT_TOKENS`)?
+
+**Writer's answers (2026-12-09).**
+1. **(b).** `dropped_citations` counts every citation that failed verification, including when all of them failed and the outcome is `refused_unverified`. It is `0` only when verification did not run: an invalid answer, `answerable: false`, `refuse_no_evidence`, `limit_reached` or `error`. Spec point 1 is read this way.
+2. **(b), with one change: no `related`.** Each item's `result` keeps the five fields of point 3 and adds these:
+   - `statements`: the verified texts;
+   - `best_similarity`: added to `PipelineResult` from `SearchResult.best_similarity`;
+   - `retrieved`: per hit, `title`, `page`, `similarity` and `score`;
+   - `judge_reasons`: `{slot: reason | None}`;
+   - `usage`: answer and judge `tokens_in`, `tokens_out`, `cost_usd`, `slot`, `model` and `latency_ms`.
+
+   `score_item` and `summarize` ignore the extra fields. Threshold refusals keep their hits in `retrieved` (settles the T-026 note in `docs/PLAN.md`).
+3. **(a).** `EvalSettings.judge_slots` requires:
+   - distinct slot names;
+   - non-empty, distinct `base_url` hostnames, compared case-insensitively;
+   - `max_output_tokens` set on both slots (architecture section 7).
 
 ## Handoff (implementer)
 
