@@ -108,3 +108,29 @@ Done when: the release checklist in `requirements.md` (OPS, DOC) is closed. Ever
 ## Milestone summaries
 
 The orchestrator writes one short summary here when a milestone closes: what was delivered, numbers measured, rework rounds, open risks. Then it stops for the owner.
+
+### M0 — Preparation (closed 2026-12-08)
+
+**Delivered.**
+- T-001: README, titles and identity for Crosscheck; CI builds the web app; `.env.example` checked by a test.
+- T-002: real provider limits in `docs/spec/provider-limits.md`; D-015.
+- T-003: `pypdf` confirmed for extraction (D-006).
+- T-004: `spikes/provider_smoke.py`; slots confirmed; D-016.
+- T-005: `docs/spec/ui-brief.md`, approved by the owner.
+- Also: the AGY headless hand-off and its sandbox permissions in `CLAUDE.md`.
+
+**Numbers measured.**
+- Answer slots (T-004, reasoning set to low): `free-gemini` 10/10 valid with 10/10 verified quotes, median about 2,000 tokens per call; `free-groq` 10/10 valid but quotes verified 6/10 after normalizing; `free-openrouter` dropped (ran out of output tokens, 9 to 15 s per answer). Judges `judge-groq` 5/5 and `judge-gemini` 2/2 correct verdicts.
+- Calls used 30–41% fewer tokens than the T-002 estimate. `GLOBAL_LLM_CALLS_PER_DAY` = 410, `GLOBAL_EMBED_CALLS_PER_DAY` = 700, evaluation planned at 100 questions per day.
+- Embeddings: `EMBED_DIM` = 768, accepted on both keys, Portuguese–English margin 0.49 against 0.45 at 3,072; batches up to 50 (`EMBED_BATCH_SIZE`); 100 hit the per-minute limit.
+- PDF: `pypdf` reads the 698-page FAA handbook in about 35 s and 40 pages in under 5 s.
+- Paid calls in M0: 8, all in T-004, within the owner's caps.
+
+**Rework rounds.** T-004: 1 (reasoning tokens counted toward the output limit; Gemini refused the two-part question). Every other task: 0.
+
+**Open risks.**
+- Only two free answer providers are left. T-021 tests a third (note under M2).
+- The free embedding quota counts each text as a request: 1,000 texts per day and 100 per minute (owner dashboard check). That cannot index the showcases or trial uploads. D-017 (proposed, waiting for the owner) moves indexing to the paid key; the full seed costs about $0.18 and the worst upload day about $0.26 at the current `GLOBAL_UPLOAD_CHARS_PER_DAY`.
+- `free-groq` quotes failed verification in 4 of 10 answers. Verification drops them (D-002), but answers from that slot may come out partial more often; T-024 and T-029 measure it.
+- `gemini-3.5-flash-lite` refuses multi-part questions unless reasoning is set to low; T-021 must set it per slot.
+- Headless AGY cannot commit or run every check; the orchestrator commits its work and runs the checks in review.

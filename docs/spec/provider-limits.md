@@ -39,7 +39,14 @@ One model, free key first and paid key second (`R-LLM-05`).
 | 768 (`dimensions: 768`, run 2) | 0.9157 | 0.4261 | 0.4402 | 0.4896 |
 
 - **Batch sizes (free key):** Run 1 batch of **100** was refused with HTTP 429 (`RESOURCE_EXHAUSTED`, 348 ms) and batch of **250** was refused with HTTP 400 (`INVALID_ARGUMENT: at most 100 requests can be in one batch`, 413 ms). Run 2 (paced under 100 RPM and 30,000 TPM) accepted batches of **10** (HTTP 200, 1,249 ms), **25** (HTTP 200, 1,500 ms), and **50** (HTTP 200, 2,755 ms). Largest tested working batch: **50**.
-- **Rate-limit headers and RPD counting:** No `x-ratelimit*` headers were returned on any embedding response in run 1 or run 2. Whether a batch counts as one request or N requests against the 1,000 RPD quota is not observable from the API and is left to the owner's Google AI Studio dashboard. (Run 1's HTTP 429 on a 100-item batch immediately following a 3-sentence call, plus the HTTP 400 error wording `at most 100 requests can be in one batch`, indicate per-text request counting against RPM at minimum.)
+- **Rate-limit headers and RPD counting:** No `x-ratelimit*` headers were returned on any embedding response in run 1 or run 2. The owner checked the *Rate limit* screen of the free project on 2026-12-08, after both runs: **each text counts as one request**, for RPM and for RPD.
+
+  | Model (free project) | RPM used / limit | TPM used / limit | RPD used / limit |
+  |---|---|---|---|
+  | Gemini Embedding 1 (`gemini-embedding-001`) | 50 / 100 | 1K / 30K | 94 / 1,000 |
+  | Gemini 3.5 Flash Lite | 6 / 15 | 11.51K / 250K | 15 / 500 |
+
+  RPD 94 equals the texts in the six accepted embedding calls of the two runs (3 + 3 + 3 + 10 + 25 + 50); the two refused batches (100 and 250 texts) were not counted. RPD 15 equals the Flash Lite answer calls on the free key (5 in run 1, 10 in run 2). The *Usage* screen agrees: 23 requests in its total (15 Flash Lite plus 8 embedding HTTP calls, 2 of them errors), while its per-model chart counts about 94 embedding requests. So the free key embeds at most **1,000 texts per day and 100 per minute**.
 
 ## Judges (`JUDGE_SLOTS`)
 
@@ -93,7 +100,7 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 | **Total** | — | **610** | **586** |
 
 - `GLOBAL_LLM_CALLS_PER_DAY` = **410** (70% of 586 = 410.2, rounded down; D-016). Before T-004 it was 420 (70% of 610).
-- `GLOBAL_EMBED_CALLS_PER_DAY` = **700** (70% of 1,000 RPD, unchanged). T-004 observed no `x-ratelimit*` headers; whether a batched call counts as 1 request or N requests against RPD remains to be checked on the owner's Google AI Studio dashboard.
+- `GLOBAL_EMBED_CALLS_PER_DAY` = **700** (70% of 1,000 RPD). The free quota counts texts, not calls (owner dashboard check, 2026-12-08); how the ceiling counts is proposed in D-017.
 
 ## Notes for later tasks
 
@@ -101,7 +108,7 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 
 **`gemini-3.5-flash-lite` false refusals and `free-groq` quote fidelity (for T-021, T-024, T-029).** In run 1 (no `reasoning_effort` parameter), `gemini-3.5-flash-lite` returned `answerable: false` on the two-part cross-language question (Q-A) in **7 of 7 runs** (5/5 `free-gemini`, 2/2 `paid-gemini`) even though chunks 2 and 6 answered it. Passing `reasoning_effort: "low"` in run 2 on the identical prompt flipped `free-gemini` to **5/5 `answerable: true`** with 5/5 literal quotes verified (and 5/5 on Q-B). T-021 must set `reasoning_effort: "low"` on both Gemini answer slots, and T-024 / T-029 should verify undue-refusal rates on multi-part and cross-language queries. Separately, `free-groq` (`openai/gpt-oss-120b`) passed 10/10 schema checks with `reasoning_effort: "low"` but verified quotes in only 4/5 normalized (3/5 literal) on Q-A and 2/5 normalized (2/5 literal) on Q-B on the un-tuned smoke prompt; T-025's code verifier drops unverified quotes safely, and T-024 / T-029 should emphasize exact quoting and monitor Groq's citation/refusal rate.
 
-**Embeddings in ingestion and retrieval (for T-021, T-022, T-027).** Send `dimensions: EMBED_DIM` (`768`) on every `/embeddings` call so vectors match the `vector(EMBED_DIM)` column instead of defaulting to 3,072. Cap ingestion batches at **50** texts per call (hard API cap is 100; 100 hit HTTP 429 on the free key; 50 succeeded in 2.76 s). Confirm on the Google AI Studio dashboard whether a batch counts as 1 or N requests toward the 1,000 RPD quota; if per-text, `GLOBAL_EMBED_CALLS_PER_DAY` should meter embedded texts rather than HTTP requests.
+**Embeddings in ingestion and retrieval (for T-021, T-022, T-027).** Send `dimensions: EMBED_DIM` (`768`) on every `/embeddings` call so vectors match the `vector(EMBED_DIM)` column instead of defaulting to 3,072. Cap ingestion batches at **50** texts per call (hard API cap is 100; 100 hit HTTP 429 on the free key; 50 succeeded in 2.76 s). The free quota counts each text as a request (1,000 per day, 100 per minute), which is far too little to index the showcases or trial uploads; see the cost estimate below and D-017.
 
 **Daily quota exhaustion (for T-021).** `free-groq` (about 86 answers per day at T-004's measured 2,302 tokens, or 60 at the T-002 estimate, bound by 200,000 tokens per day) runs out of daily quota early. When a provider's error says the daily quota is exhausted (as opposed to a per-minute limit), the slot must rest until that quota resets (Groq and Google: the reset time the provider reports; OpenRouter if re-added later: 00:00 UTC), not only for `LLM_SLOT_COOLDOWN_SECONDS`. T-021 tells the two cases apart from the provider's response and tests both.
 
@@ -124,3 +131,19 @@ T-002 estimated 3,300 tokens per answer call (~2,700 in + 600 out). T-004 measur
 - Groq `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` (same limits as the chosen model), `allam-2-7b` (7,000 RPD, 6,000 TPM, 500,000 tokens per day).
 - Other Gemini free models (3.1 Flash Lite at 500 RPD; 4 Hydrogen, 3.8 Flash, 3.6 Flash, 3 Flash and 2.5 Flash Lite at 20 RPD).
 - Paid alternative for `paid-gemini`: `gemini-2.5-flash-lite` ($0.10 / $0.40, unlimited RPD), about four times cheaper per answer. Kept as an alternative; the active setup keeps the same model as `free-gemini` so a fallback to the paid slot does not change answer behavior.
+
+## Embedding cost of indexing on the paid key (estimate, 2026-12-08)
+
+Price: `gemini-embedding-001` paid, $0.15 per million input tokens. Assumptions: chunks of `CHUNK_CHARS` 1,000 with `CHUNK_OVERLAP` 150 embed about 1,000 / 850 = 1.18 times the extracted characters; 4 characters per token (the T-002 rule; the T-004 answer prompts measured about 5, so this errs high). T-027 replaces the estimate with the provider's reported usage.
+
+| Case | Extracted characters | Tokens embedded | Texts (chunks) | Cost |
+|---|---|---|---|---|
+| Aviation seed (the three T-003 candidates: FAA-H-8083-30, AC 43.13-1B, AC 43-9D) | 3,878,729 (measured with `pypdf`) | about 1,141,000 | about 4,600 | $0.17 |
+| Clinic seed (not written yet; assumed at most one trial budget) | at most 300,000 | about 88,000 | about 350 | $0.01 |
+| **Full seed** | about 4,180,000 | about 1,229,000 | about 4,950 | **$0.18** |
+| One visitor using the whole trial budget (`SBX_MAX_CHARS_TOTAL`) | 300,000 | about 88,000 | about 350 | $0.013 |
+| Worst day at the current `GLOBAL_UPLOAD_CHARS_PER_DAY` | 6,000,000 | about 1,765,000 | about 7,060 | **$0.26** |
+| Worst day at a proposed 5,000,000 | 5,000,000 | about 1,471,000 | about 5,880 | $0.22 |
+
+The worst day at 6,000,000 characters is above half of `PAID_DAILY_CAP_USD` ($0.25), so D-017 proposes 5,000,000. One question embedded on the paid key (about 30 tokens) costs about $0.000005.
+
