@@ -1,6 +1,6 @@
 # T-027 — Seed command
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
