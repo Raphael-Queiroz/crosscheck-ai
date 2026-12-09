@@ -1,6 +1,6 @@
 # T-010 — Schema, migrations and database roles
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
