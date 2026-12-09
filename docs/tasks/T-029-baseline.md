@@ -68,4 +68,5 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 
 ## Decisions (owner)
 
-Pending: they come after both results.
+- `RETRIEVAL_MIN_SIMILARITY` = 0.60 (2026-12-09, D-030), on the 2026-12-09 numbers, set in `.env` before the aviation rerun. Lowest answerable best similarity: 0.643 aviation, 0.663 clinic; unanswerable cut by the threshold: 3/15 clinic, 0/15 aviation; the model refused 15/15 in both.
+- Pending: minimum quote length, third slot, accents.
