@@ -28,6 +28,7 @@ class Verified:
     statements: list[dict] = field(default_factory=list)
     sources: list[dict] = field(default_factory=list)
     related: list[dict] = field(default_factory=list)
+    dropped_citations: int = 0
 
 
 def _url(hit: Hit) -> str:
@@ -74,8 +75,18 @@ def _related(hits: Sequence[Hit]) -> list[dict]:
     return related
 
 
-def _refusal(outcome: Outcome, hits: Sequence[Hit], language: str | None = None) -> Verified:
-    return Verified(outcome=outcome, language=language, related=_related(hits))
+def _refusal(
+    outcome: Outcome,
+    hits: Sequence[Hit],
+    language: str | None = None,
+    dropped_citations: int = 0,
+) -> Verified:
+    return Verified(
+        outcome=outcome,
+        language=language,
+        related=_related(hits),
+        dropped_citations=dropped_citations,
+    )
 
 
 def refuse_no_evidence(hits: Sequence[Hit]) -> Verified:
@@ -95,14 +106,17 @@ def verify(result: AnswerResult, hits: Sequence[Hit]) -> Verified:
     statements: list[dict] = []
     sources: list[dict] = []
     numbers: dict[tuple[int, str], int] = {}
+    dropped_citations = 0
     for statement in answer.statements:
         cited: list[int] = []
         for citation in statement.citations:
             if not 1 <= citation.chunk <= len(hits):
+                dropped_citations += 1
                 continue
             hit = hits[citation.chunk - 1]
             span = find_quote(citation.quote, hit.text)
             if span is None:
+                dropped_citations += 1
                 continue
             key = (citation.chunk, span)
             if key not in numbers:
@@ -124,11 +138,12 @@ def verify(result: AnswerResult, hits: Sequence[Hit]) -> Verified:
             statements.append({"text": statement.text, "sources": cited})
 
     if not statements:
-        return _refusal("refused_unverified", hits, answer.language)
+        return _refusal("refused_unverified", hits, answer.language, dropped_citations)
     removed = len(statements) < len(answer.statements)
     return Verified(
         outcome="partially_verified" if removed else "answered",
         language=answer.language,
         statements=statements,
         sources=sources,
+        dropped_citations=dropped_citations,
     )

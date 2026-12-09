@@ -56,7 +56,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
-| T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
+| T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | approved | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
@@ -88,6 +88,8 @@ Open minors from the T-026a review (2026-12-09): (1) no test checks that the exp
 Open minors from the T-027 review (2026-12-09), for the next task that touches `app/seed.py`: (1) the clinic PDF builder reads Helvetica widths from the private module `pypdf._codecs.core_font_metrics`; copy the widths or pin one clinic PDF's SHA-256 in a test; (2) `fetch_file` has no download timeout (needs a configuration key; M5 at the latest); (3) a single word wider than the line would run past the right margin without an error (no current source has one). For T-033: the seed's `Ingestor.run_once` loop also processes other tenants' pending documents on the paid key (T-027 reviewer). Still to decide (owner, 2026-12-09): how the API in Docker reads the files the seed writes to `data/` on the host; the API mounts the `files-data` volume at `/data` today, so a seed run from the host is not visible to it.
 
 Open minors from the T-027a review (2026-12-09), for the next task that touches `app/providers.py` or `app/seed.py`: (1) only verbatim echoes of sent texts are scrubbed from provider error messages; a partial echo of a question could reach a log (D-025 point 6); (2) the seed opens one connection per tenant after every `run_once` to check for failures; (3) `has_input` in the paid-slot path is always true when a schema is sent, and the `_Unavailable` docstring does not mention the scrubbed detail.
+
+Open minors from the T-028 review (2026-12-09), for the next task that touches `app/eval.py`: (1) a judge reply with an empty `reason` counts as no verdict; (2) `score_item` skips a golden source whose slug has no title instead of failing (checked by the orchestrator: every golden slug of both tenants maps to a unique seed title today); (3) a run is one open transaction, which a future idle-in-transaction timeout could cut; (4) judge calls advance the free answer-slot rotation, so answer slots do not strictly alternate during an evaluation. `JUDGE_SLOTS` was written to `.env` by script with the owner's approval (2026-12-09).
 
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 

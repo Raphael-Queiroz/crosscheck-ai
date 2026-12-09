@@ -1,9 +1,8 @@
 import logging
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from datetime import UTC, datetime
-from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -13,24 +12,16 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.answer import generate_answer
 from app.config import Settings, get_settings
 from app.db import CONNECT_TIMEOUT_SECONDS, ping
 from app.files import RedactFileTokens, read_file_token, signed_url, tenant_file
 from app.logs import configure_logging, tenant_scope
-from app.providers import (
-    Generation,
-    LimitReached,
-    PgUsageStore,
-    ProviderError,
-    ProviderLayer,
-    ProviderSettings,
-    slots_for_profile,
-)
-from app.search import Hit, lacks_evidence, search
+from app.pipeline import answer_question
+from app.pipeline import summarize_usage as _summarize_usage
+from app.providers import PgUsageStore, ProviderLayer, ProviderSettings
 from app.tenancy import set_tenant
 from app.turnstile import verify_turnstile
-from app.verify import Outcome, Verified, refuse_no_evidence, verify
+from app.verify import Outcome
 from app.visitors import hash_ip, issue_token, verify_token
 
 configure_logging()
@@ -217,20 +208,6 @@ def _validate_question(question: str, max_chars: int) -> None:
         raise HTTPException(status_code=422, detail="question must not contain NUL characters")
 
 
-def _summarize_usage(
-    embed_cost: float, generations: Sequence[Generation]
-) -> tuple[int | None, int | None, Decimal, str | None, str | None]:
-    """Aggregate tokens, cost, last provider slot and model across calls (D-025 point 4)."""
-    reported_in = [g.tokens_in for g in generations if g.tokens_in is not None]
-    reported_out = [g.tokens_out for g in generations if g.tokens_out is not None]
-    tokens_in = sum(reported_in) if reported_in else None
-    tokens_out = sum(reported_out) if reported_out else None
-    cost_usd = sum((Decimal(str(g.cost_usd)) for g in generations), Decimal(str(embed_cost)))
-    provider_slot = next((g.slot for g in reversed(generations) if g.slot is not None), None)
-    model = next((g.model for g in reversed(generations) if g.model is not None), None)
-    return tokens_in, tokens_out, cost_usd, provider_slot, model
-
-
 @app.get("/v1/assistants/{key}")
 def assistant_config(connection: TenantConnection) -> AssistantConfig:
     # Row-level security leaves exactly the resolved tenant visible.
@@ -273,45 +250,13 @@ def create_message(
             if exists is None:
                 raise HTTPException(status_code=404)
 
-        hits: list[Hit] = []
-        generations: tuple[Generation, ...] = ()
-        embed_cost = 0.0
-
-        try:
-            embed_result = providers.embed_query(body.question)
-        except LimitReached:
-            verified = Verified(outcome="limit_reached")
-        except ProviderError:
-            verified = Verified(outcome="error")
-        else:
-            embed_cost = embed_result.cost_usd
-            search_result = search(
-                connection,
-                tenant_id,
-                query=body.question,
-                query_vector=embed_result.vector,
-                embedding_model=providers.settings.embed_model,
-                top_k=settings.retrieval_top_k,
-                candidates=settings.retrieval_candidates,
-                rrf_k=settings.retrieval_rrf_k,
-            )
-            hits = search_result.hits
-            if not hits:
-                verified = refuse_no_evidence([])
-            elif settings.retrieval_min_similarity is not None and lacks_evidence(
-                search_result, settings.retrieval_min_similarity
-            ):
-                verified = refuse_no_evidence(hits)
-            else:
-                # Pass slots=None when the tenant has no profile so LLM_PIN_SLOT still applies.
-                slots = (
-                    slots_for_profile(llm_profile, providers.settings)
-                    if llm_profile is not None
-                    else None
-                )
-                answer_result = generate_answer(providers, body.question, hits, slots)
-                generations = answer_result.generations
-                verified = verify(answer_result, hits)
+        pipeline_result = answer_question(
+            connection, tenant_id, llm_profile, body.question, settings, providers
+        )
+        verified = pipeline_result.verified
+        hits = pipeline_result.hits
+        generations = pipeline_result.generations
+        embed_cost = pipeline_result.embed_cost
 
         language = verified.language or default_locale
         latency_ms = round((time.monotonic() - started) * 1000)

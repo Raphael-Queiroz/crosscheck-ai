@@ -178,6 +178,8 @@ Every limit is a key. The defaults below are development defaults; production va
 | `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
 | `EMBED_PAID_PRICE_IN` | 0.15 | USD per million input tokens on the paid embedding key; counts toward the paid caps (D-021) |
 | `JUDGE_SLOTS` | — | Section 7 |
+| `EVAL_ITEM_INTERVAL_SECONDS` | 4 | Pause between golden items in `eval run`, for provider rate limits (T-028) |
+| `EVAL_SHORT_QUOTE_CHARS` | 20 | Evaluation only: an answer whose longest accepted quote is shorter is counted apart (T-028); not a product limit |
 | `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
 | `RETRIEVAL_MIN_SIMILARITY` | TBD after the first evaluation baseline | Evidence threshold |
 | `RETRIEVAL_CANDIDATES` | 30 | Chunks taken from each of the full-text and vector lists before fusion (D-023) |
