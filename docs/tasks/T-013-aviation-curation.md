@@ -1,6 +1,6 @@
 # T-013 — Curation: aviation sources, manifest and golden set
 
-- **Status:** approved
+- **Status:** done (PR #19, squash-merged)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** Claude Code (master curator) with research and writer subagents, one per document

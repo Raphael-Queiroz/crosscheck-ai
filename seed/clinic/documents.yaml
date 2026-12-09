@@ -1,0 +1,10 @@
+# Fictional Clínica Serra Clara sources (T-014, D-020). Each <slug>.md becomes <slug>.pdf;
+# a line holding only `<!-- page -->` ends a page, and one source page is exactly one PDF page.
+# The golden set eval/golden/clinic.jsonl cites these page numbers.
+
+documents:
+  - {slug: guia-do-paciente, title: Guia do Paciente, source_type: pdf, revision: "2026-11", effective_date: "2026-11-01", language: pt, pages: 8}
+  - {slug: convenios-e-valores, title: "Convênios, Valores e Pagamentos", source_type: pdf, revision: "2026-11", effective_date: "2026-11-01", language: pt, pages: 6}
+  - {slug: preparo-de-exames, title: Preparo de Exames, source_type: pdf, revision: "2026-11", effective_date: "2026-11-01", language: pt, pages: 8}
+  - {slug: teleconsulta, title: "Teleconsulta: Como Funciona", source_type: pdf, revision: "2026-11", effective_date: "2026-11-01", language: pt, pages: 5}
+  - {slug: privacidade-e-prontuario, title: "Privacidade, Dados Pessoais e Prontuário", source_type: pdf, revision: "2026-11", effective_date: "2026-11-01", language: pt, pages: 6}
