@@ -153,7 +153,7 @@ def test_retrieval_settings_accept_custom_positive_values():
     )
 
 
-def test_env_example_lists_retrieval_keys_without_values_and_omits_min_similarity():
+def test_env_example_lists_retrieval_keys_without_values():
     entries = {}
     for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
@@ -161,7 +161,12 @@ def test_env_example_lists_retrieval_keys_without_values_and_omits_min_similarit
             key, value = stripped.split("=", 1)
             entries[key.strip()] = value.strip()
 
-    for key in ("RETRIEVAL_TOP_K", "RETRIEVAL_CANDIDATES", "RETRIEVAL_RRF_K"):
+    # RETRIEVAL_MIN_SIMILARITY joined the list in T-026 (D-025 point 1).
+    for key in (
+        "RETRIEVAL_TOP_K",
+        "RETRIEVAL_CANDIDATES",
+        "RETRIEVAL_RRF_K",
+        "RETRIEVAL_MIN_SIMILARITY",
+    ):
         assert key in entries
         assert entries[key] == ""
-    assert "RETRIEVAL_MIN_SIMILARITY" not in entries
