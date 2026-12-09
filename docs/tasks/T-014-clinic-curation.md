@@ -1,6 +1,6 @@
 # T-014 — Curation: clinic documents and golden set
 
-- **Status:** approved
+- **Status:** done (PR #20, squash-merged)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** Claude Code (master curator) with writer subagents, one per document

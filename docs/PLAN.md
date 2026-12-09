@@ -29,7 +29,7 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 | T-011 | Row-level security and isolation tests | R-TEN-01..06 | yes | done | 1 |
 | T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | done | 1 |
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | done | 1 |
-| T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | approved | 1 |
+| T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | done | 1 |
 | T-015 | Golden-set verification script | R-EVL-02 | no | done | 0 |
 | T-016 | Visitor token expiry (`VISITOR_TOKEN_TTL_HOURS`, D-019) | R-ABU-01 | yes | done | 1 |
 
@@ -140,3 +140,31 @@ The orchestrator writes one short summary here when a milestone closes: what was
 - `free-groq` quotes failed verification in 4 of 10 answers. Verification drops them (D-002), but answers from that slot may come out partial more often; T-024 and T-029 measure it.
 - `gemini-3.5-flash-lite` refuses multi-part questions unless reasoning is set to low; T-021 must set it per slot.
 - Headless AGY cannot commit or run every check; the orchestrator commits its work and runs the checks in review.
+
+### M1 — Data model, isolation, curation (closed 2026-12-09, approved by the owner)
+
+**Delivered.**
+- T-010: schema and migrations (`0001_initial.sql`), roles `owner`, `app` and `maintenance`, `python -m app.migrate`; D-018.
+- T-011: row-level security on every tenant table (`0002_row_level_security.sql`), `set_tenant`, isolation tests that fail when a policy is removed.
+- T-012: `POST /v1/visitors` with Turnstile (fails closed), signed visitor tokens, `GET /v1/assistants/{key}` with tenant resolution; IP stored only as a daily-keyed hash.
+- T-016: visitor tokens expire after `VISITOR_TOKEN_TTL_HOURS` = 24 (D-019).
+- T-015: `python -m app.golden_check`, which checks every quote of a golden set against the stated PDF page.
+- T-013: aviation corpus of three current FAA files (FAA-H-8083-30B, AC 43.13-1B CHG 1 Editorial Update, AC 43-9D Editorial Update; 1,457 pages) pinned in `seed/manifest.yaml`; `eval/golden/aviation.jsonl`; `eval/curation/aviation-report.md`.
+- T-014: five fictional Clínica Serra Clara documents in Portuguese (`seed/clinic/`, 33 pages); `eval/golden/clinic.jsonl`; `eval/curation/clinic-report.md`; D-020 (one source page is one PDF page).
+- Also: T-026a planned in M2 for the document file route; the `.env` rule in `CLAUDE.md`.
+
+**Numbers measured.**
+- Golden sets, frozen: 50 items per showcase (23 direct, 7 hard, 15 unanswerable, 5 cross-language), 35 answerable. `golden_check`: aviation 38 sources, clinic 35 sources, 0 problems each.
+- Margins (Wilson 95%, rate near 85–90%): accuracy and citation ±10–12 points per showcase, ±7–8 combined (70 items); correct refusal ±16–18 per showcase, ±11–13 combined (30 items); cross-language reported as counts (10 items).
+- Evaluation cost: about 150 AI calls per showcase per round; both showcases fit in one day at 100 evaluated questions per day (D-016).
+- API tests: 222 collected; CI green on every merge.
+
+**Rework rounds.** One round each for T-010, T-011, T-012, T-013, T-014 and T-016; T-015: 0. Curation reviews found real faults: a refusal item partly answered by the corpus, manifest values the database would reject, two contradictions between clinic documents, and two health-plan names that were real brands.
+
+**Open risks.**
+- T-027 (`seed`) must build the clinic PDFs exactly as D-020 says and re-run `golden_check`, or the clinic page numbers break.
+- Some facts are stated on more than one page (listed in both curation reports). T-028 and T-029 must accept a citation on any listed page and should know these overlaps, or correct answers will count as wrong citations.
+- AGY's headless permissions may not be enforced as configured: in the T-013 review it reported running `uv run` and `Get-FileHash` before those commands were allowed. Not verified (its output is not read, per `CLAUDE.md`).
+- `docker-compose.prod.yml` lacks `SESSION_SECRET`, `TURNSTILE_SECRET` and `VISITOR_TOKEN_TTL_HOURS` (deploy is an owner gate, M5).
+- The client IP comes from `request.client.host`; behind the proxy that is the proxy's address until T-040.
+- `golden_check` prints a traceback instead of a report on a few extreme inputs (huge numbers, deep nesting, some corrupt PDFs).
