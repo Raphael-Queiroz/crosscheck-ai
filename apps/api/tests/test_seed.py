@@ -37,6 +37,7 @@ def tree(tmp_path):
     shutil.copytree(REPO / "seed" / "clinic", seed_dir / "clinic")
     shutil.copy(REPO / "seed" / "tenants.yaml", seed_dir / "tenants.yaml")
     golden_dir.mkdir()
+    (tmp_path / "src").mkdir()
     shutil.copy(REPO / "eval" / "golden" / "clinic.jsonl", golden_dir / "clinic.jsonl")
 
     served = {}
