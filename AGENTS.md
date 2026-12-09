@@ -15,6 +15,8 @@ State lives in files, never in chat memory. When two sources disagree, the highe
 | 4 | `docs/PLAN.md` | Milestones, task list and the status of each task. |
 | 5 | `docs/tasks/T-NNN-*.md` | One file per task: spec, spec check, handoff, review. |
 
+A change to a decision already recorded in `docs/decisions.md` goes in as a new entry that names the decision it changes; the old entry is never edited (owner, 2026-12-09).
+
 Agents exchange file paths, not summaries. A message to another agent is short: which task file to read and which section to fill.
 
 ## 2. Roles
