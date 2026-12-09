@@ -38,6 +38,11 @@
 
 The first aviation attempt aborted at item 1 because migration `0003_search.sql` was missing from the local database. The owner approved applying it; the attempt had no paid spend.
 
+**Aviation rerun (owner, 2026-12-09).**
+- Approved for 2026-12-10, once the Groq daily quota renews, with `EVAL_ITEM_INTERVAL_SECONDS=20` on the command line only. Cost up to US$ 0.03.
+- The result is saved under that day's date. The 2026-12-09 run at 4 s stays as a record only; the 20 s run becomes the aviation baseline.
+- Up to 5 items with an unavailable judge: record both readings of answer correct and go on to the closing report. More than 5: stop and report. Never run a third time without the owner's approval.
+
 ## Decisions (owner)
 
 Pending: they come after both results.
