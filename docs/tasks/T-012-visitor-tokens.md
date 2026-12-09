@@ -1,6 +1,6 @@
 # T-012 — Tenant resolution, visitor tokens, Turnstile
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -56,5 +56,36 @@ Confirmed failing for the right reason before implementation: collection stops w
 No questions. The implementer is also the spec author on this critical task; the independent read is AGY's review.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/visitors.py` — `issue_token`, `verify_token` (never raises; `hmac.compare_digest`), `hash_ip` (day key derived from `SESSION_SECRET` and the UTC date).
+- `apps/api/app/turnstile.py` — `verify_turnstile` over `urllib.request`, 5 s module timeout, fails closed on `OSError` (network, timeout) and `ValueError` (bad JSON), and on any answer that is not a JSON object with `success: true`. Logs no secret.
+- `apps/api/app/config.py` — `session_secret`, `turnstile_secret`.
+- `apps/api/app/main.py` — `POST /v1/visitors` (201 / 403 / 422), `require_visitor` (401 with `WWW-Authenticate: Bearer`; checks the visitor row exists), `tenant_connection` (depends on `require_visitor`, so the token is checked before the key; 404 for unknown or expired keys; `set_tenant`), `GET /v1/assistants/{key}` (four public fields).
+- `.env.example` — `SESSION_SECRET`, `TURNSTILE_SECRET` with the test-secret comment. `docker-compose.yml` — both passed to `api`. `.github/workflows/ci.yml` — test values for both in the `API` job.
+- `apps/api/tests/test_health.py` — `Settings` built with the two new fields (writer's commit).
+
+**Verification output.** Throwaway `pgvector/pgvector:0.8.7-pg18`, the T-010 keys set.
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 16 files already formatted
+apps/api> uv run pytest -q             -> 120 passed in 5.21s
+```
+Stack (`docker compose -p t012` with a throwaway env file and an override that moves `api` to port 18000 and unpublishes `db`, because the owner's own stack holds 5432 and 8000):
+```
+TURNSTILE_SECRET=1x…AA  POST /v1/visitors {"turnstile_token":"XXXX.DUMMY.TOKEN.XXXX"}
+  -> {"visitor_token":"v1.577a86db-bb66-46cf-aacb-bbb937d7c462.1796780290.<sig>"} [201]
+TURNSTILE_SECRET=2x…AA  same call -> {"detail":"challenge_failed"} [403]
+GET /v1/assistants/pk_x without a token -> HTTP/1.1 401 Unauthorized, www-authenticate: Bearer, no set-cookie
+```
+These two calls reached Cloudflare's real siteverify endpoint with its public test secrets.
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- The token has no expiry (spec item 1). If the owner wants one, it needs a new configuration key (owner gate).
+- `require_visitor` and `tenant_connection` each open a connection: two per tenant-scoped request. Fine at demo traffic; a pool would be a new dependency.
+- `hash_ip` gets `request.client.host`, which is the proxy's address once `web` forwards to `api`; T-040 must choose the trusted forwarded header before per-IP limits mean anything.
+- Reviewer, please look first at: `verify_token` (every malformed shape returns `None`; constant-time comparison), the dependency order (token before key, so key existence does not leak without a token), and fail-closed `verify_turnstile`.
 
 ## Review (reviewer)
