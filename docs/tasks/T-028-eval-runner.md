@@ -1,6 +1,6 @@
 # T-028 — Evaluation runner, metrics and table
 
-- **Status:** in-progress (implementation)
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -202,3 +202,34 @@ None.
 - No acceptance test, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified, and no real evaluation was run. Changes are unstaged on `feat/T-028-eval-runner` for the orchestrator to commit.
 
 ## Review (reviewer)
+
+**Verdict: approved** (Claude Code, 2026-12-09, new session, from `git diff main...HEAD`). No blocker, no major.
+
+**Commands run (from `apps/api`).**
+- `uv run --env-file ../../.env.test pytest tests/test_eval.py tests/test_eval_db.py tests/test_eval_unit.py tests/test_eval_runner_db.py tests/test_messages.py tests/test_messages_db.py tests/test_messages_unit.py tests/test_messages_extra_unit.py tests/test_verify.py tests/test_verify_unit.py tests/test_env_example.py -q -p no:cacheprovider`: `186 passed, 1 warning in 18.69s`.
+- `uv run ruff check .`: `All checks passed!`. `uv run ruff format --check .`: `65 files already formatted`.
+- Acceptance tests unchanged since the writer's commit (`git diff 34ff9ce..HEAD -- tests/test_eval.py tests/test_eval_db.py` is empty). `test_messages*.py` unchanged.
+- Full suite not rerun (CLAUDE.md). The Handoff shows 948 passed and 2 failures in untouched `tests/test_transport_user_agent.py`, caused by AGY's sandbox proxy refusing loopback HTTP (`Direct IP access is not allowed`). CI must be green before merge.
+
+**By requirement.**
+- `R-EVL-03` **pass**. `run_eval` opens one connection on `settings.database_url` (app role), `resolve_tenant` + `set_tenant`, reads `llm_profile` (`eval.py:548-559`), runs items through `answer_question` (`eval.py:567`), sleeps only between items (`eval.py:563-564`), writes `<today>-<tenant>.json/.md` atomically (`eval.py:650-657`). No message is stored (`test_run_eval_persists_nothing_and_records_t029_diagnostics`).
+- `R-EVL-04` **pass**. Applicability table in `score_item` (`eval.py:229-258`); `error`/`limit_reached` give `error: True` and all metrics `None` (`eval.py:213-227`); citation matched by `(title, page)` on any golden source (`eval.py:237-245`).
+- `R-EVL-05` **pass**. `EvalSettings` requires two slots, distinct names, `max_output_tokens`, distinct non-empty hosts (`eval.py:164-174`, writer's answer 3). Judges run only on answered answerable items (`eval.py:589-594`); non-`ok` or unparseable output gives `None` (`eval.py:467`); answer correct needs every verdict `True` (`eval.py:258`); disagreement flagged (`eval.py:260-266`). Paid judges go through `ProviderLayer.generate` → `_reserve` (`providers.py:592-596`), proven against `PgUsageStore` by `test_paid_judge_counts_toward_paid_daily_cap_in_postgres`.
+- `R-EVL-06` **pass**. Wilson formula correct with `z = 1.96` (`eval.py:193-198`); rates exclude `cross_language` and `None` (`eval.py:298-318`); cross-language as count/n only (`eval.py:320-324`); errors, disagreements, unavailable judges, dropped citations, short-quote answers counted apart (`eval.py:327-346`).
+- `R-EVL-07` **pass**. Header has tenant, date, answer models, embedding model, golden version and the AI-judging sentence (`eval.py:361-370`); `golden_version` = sha256[:12] of file bytes (`eval.py:494`).
+- `R-LNG-01` **pass** (measured): `language_correct` over answered items (`eval.py:249-251`).
+- `R-RET-03` **pass** (unchanged): threshold refusal still makes no model call and now keeps its hits (`pipeline.py:108-117`; `test_run_eval_threshold_refusal_keeps_retrieved_hits_and_skips_model_and_judges`).
+
+**Checks asked by the orchestrator.**
+1. `create_message` unchanged: **pass**. Steps 2-5 moved verbatim into `answer_question` (`pipeline.py:59-129`), same branches (embed `LimitReached`/`ProviderError`, no hits, threshold with hits, profile slots). `create_message` still validates, persists, builds `retrieved` from all hits (threshold refusals included, `main.py:265-277`), uses the same `summarize_usage` (`main.py:263`), commits (`main.py:317`), logs without text (`main.py:319`), all inside `tenant_scope` (`main.py:241`).
+2. Metrics and judges: **pass**. `dropped_citations` counted per failed citation, kept on `refused_unverified` (`verify.py:114`, `:119`, `:141`; writer's answer 1), `0` on every path where verification does not run (`verify.py:98-104`). Per-item diagnostics `statements`, `best_similarity`, `retrieved` (title, page, similarity, score), `judge_reasons`, `usage` (answer + judges), no `related` (`eval.py:596-625`; writer's answer 2). Judge input: fixed rubric in the system message; question, reference and candidate passed as one `json.dumps` object in the user message, declared as data (`eval.py:88-93`, `:428-440`), so golden or answer text cannot change the rubric's place or wording. `JUDGE_SCHEMA` strict, two keys, `additionalProperties: false` (`eval.py:78-86`).
+3. Runner and tenancy: **pass**. `set_tenant` is `set_config(..., true)` (transaction-local). The connection is not autocommit and nothing in `answer_question`, `search`, `generate_answer` or `verify` commits or rolls back. `PgUsageStore` uses its own connections. So the tenant context lasts the whole run in one transaction, and the run touches one tenant only; if anything ever committed mid-run, RLS would show no rows (fail closed), not another tenant. CLI errors: unknown tenant, missing golden, bad `--limit`, invalid settings, and any runtime exception each print one redacted line on stderr (`eval.py:713-785`); `test_cli_exits_nonzero_with_one_line_on_bad_tenant_missing_golden_limit_and_settings` checks that a DSN password is not echoed.
+4. Sandbox rule (CLAUDE.md): **pass, nothing found**. No code in the diff reads an environment file: the only file read is `.env.example` (`test_eval_unit.py:29`); `Settings`, `ProviderSettings` and `EvalSettings` have no `env_file`. No network: every `ProviderLayer` in the tests gets a `StubTransport`. `test_main_end_to_end_against_postgres` (`test_eval_runner_db.py:641-775`) monkeypatches `eval.ProviderLayer` to a factory that injects `StubTransport`, points `REPO_ROOT` at `tmp_path` (writes nothing in the repository), sets every needed key with fake values (`free-key`, `groq-key`, ...) and `DATABASE_URL` to the test database; it cannot reach a provider or read `.env`. The CLI unit test fails on settings before any connection.
+5. Hygiene: **pass**. Only constant is `WILSON_Z` (statistical); interval and short-quote length come from `EvalSettings`. No change to `pyproject.toml` or `uv.lock`. No secrets in the diff. `.env.example` lists the three keys without values. AGENTS.md row is marked **Paid**, names the judges and the paid answer slot, and requires the owner's approval. Doc changes (D-028, architecture rows, PLAN status) are the writer's and orchestrator's.
+
+**Findings.**
+- `minor` — `JudgeVerdict.reason` is `NonBlankStr` (`eval.py:425`), stricter than `JUDGE_SCHEMA`: a judge reply `{"correct": true, "reason": ""}` matches the schema but becomes verdict `None` (answer not correct, `judge_unavailable`). Unlikely in practice; worth knowing when reading T-029's unavailable-judge count.
+- `minor` — `score_item` skips golden sources whose `document_slug` is missing from `titles` (`eval.py:241`) instead of failing, so a titles/golden mismatch would show as a wrong citation, not an error. `golden_check` and the seed loaders make this unlikely.
+- `minor` — The whole run is one open transaction (needed for `SET LOCAL`). No `idle_in_transaction_session_timeout` is set today; if one is added later, a long run with `EVAL_ITEM_INTERVAL_SECONDS` pauses could be cut off.
+- `minor` — Judge calls go through `ProviderLayer.generate`, which advances the shared free-slot turn counter (`providers.py:559-561`), so answer slots do not strictly alternate during an evaluation. No metric depends on it; `answer_models` records which slots answered.
+- `minor` — `eval.py` imports private helpers (`_check_slot_list`, `_load_tenants`, `_redact_text`, `_write_bytes_atomic`, ...). This is the reuse the spec asked for; making them public can wait.
