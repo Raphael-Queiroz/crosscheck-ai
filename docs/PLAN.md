@@ -72,7 +72,7 @@ Input from T-004 for T-021 (done in T-021): only two free answer providers are l
 
 Pending from the T-020 review (owner, 2026-12-09): `CHUNK_OVERLAP` close to `CHUNK_CHARS` makes a long token without spaces produce many near-identical chunks (hard cuts advance only `CHUNK_CHARS - CHUNK_OVERLAP`). Fix it where the configuration is validated (`Settings` in `apps/api/app/config.py`), with no new task.
 
-Pending (owner, 2026-12-09): investigate whether AGY ran commands outside its permissions in the T-013 review (see the M1 open risks). Not investigated yet.
+Pending (owner, 2026-12-09): investigate whether AGY ran commands outside its permissions in the T-013 review (see the M1 open risks). Not investigated yet. Probable explanation (trial of 2026-12-09, throwaway copy): when a command fails inside the terminal sandbox, headless AGY retries it outside the sandbox on its own, where the sandbox's file and network rules do not apply; and a command rule matches a whole chained line, so a rule ending in `( .*)?` also allows commands chained after the allowed one.
 
 For T-033 from T-026 (owner, 2026-12-09, D-025 point 7): (1) start `ingest.run_worker` inside the API process; (2) only from then on does the API container receive the maintenance database credential (`DATABASE_URL_MAINTENANCE`); (3) the second half of the T-022 review item, which T-026 does not fix: the `ready`/`failed` updates do not check that the document is still `processing`, and from T-033 on `seed` and the worker can run at the same time.
 
