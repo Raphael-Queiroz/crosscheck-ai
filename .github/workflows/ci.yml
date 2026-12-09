@@ -17,6 +17,25 @@ jobs:
   api:
     name: API
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: crosscheck
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crosscheck"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL_ADMIN: postgresql://postgres:postgres@127.0.0.1:5432/crosscheck
+      APP_DB_PASSWORD: app_test
+      MAINTENANCE_DB_PASSWORD: maint_test
+      EMBED_DIM: "768"
     defaults:
       run:
         working-directory: apps/api
