@@ -282,7 +282,7 @@ def test_a_question_full_of_query_signs_is_answered_without_error(db, corpus, q)
         add_chunk(db, tenant, document, f"general maintenance practice note {i}", near(db, i))
     keyword = add_chunk(db, tenant, document, "Torque the castellated nut", orthogonal(db, 9))
 
-    result = run(db, tenant, "castellated & | ! : * ( ) ' \ <-> torque?", q)
+    result = run(db, tenant, r"castellated & | ! : * ( ) ' \ <-> torque?", q)
 
     assert keyword in ids(result)
 
