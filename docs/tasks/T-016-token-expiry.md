@@ -1,6 +1,6 @@
 # T-016 — Visitor token expiry
 
-- **Status:** changes-requested
+- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -62,6 +62,24 @@ Drill: with `max_age_seconds` removed from `require_visitor`, `tests/test_visito
 - `docker-compose.prod.yml` does not pass `SESSION_SECRET`, `TURNSTILE_SECRET` or this key yet (nor did T-012); production configuration is M5 and an owner gate.
 - An `issued_at` in the future (clock moved back) counts as young; only the server can sign one.
 - Reviewer, please look first at the boundary (`>=` means exactly the TTL is expired) and that the signature is checked before the age.
+
+**Rework round 1 (implementer).** No existing test changed; two tests added in `apps/api/tests/test_visitors.py`.
+- `major` (visitor lookup untested because the T-012 token with `issued_at=1` now expires) → `test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected` uses a token issued now.
+- `minor` (route-level forged token also expires) → `test_a_young_forged_token_is_rejected_on_a_tenant_route` forges a young token for a real visitor.
+
+Drills, each restored with `git checkout` afterwards (the code is committed):
+```
+without the `exists is None` check in require_visitor -> 1 failed, 65 passed
+  FAILED test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected
+with the compare_digest check disabled in verify_token -> 6 failed, 60 passed
+  ... including test_a_young_forged_token_is_rejected_on_a_tenant_route
+```
+Full run (throwaway Postgres, T-010 keys):
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 22 files already formatted
+apps/api> uv run pytest -q             -> 222 passed in 7.66s
+```
 
 ## Review (reviewer)
 

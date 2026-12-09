@@ -500,6 +500,32 @@ def test_the_ttl_comes_from_settings(client, challenge, tenants, db):
     assert response.status_code == 401
 
 
+def now_ts():
+    return int(datetime.now(UTC).timestamp())
+
+
+def test_a_young_well_signed_token_for_an_unknown_visitor_is_rejected(client, tenants):
+    # Young, so only the visitor lookup can reject it (the T-012 test now also expires).
+    token = issue_token(uuid.uuid4(), SECRET, issued_at=now_ts())
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 401
+
+
+def test_a_young_forged_token_is_rejected_on_a_tenant_route(client, challenge, tenants):
+    visitor_id = verify_token(new_token(client), SECRET)
+    forged = issue_token(visitor_id, "forged-secret-0123456789abcdef", issued_at=now_ts())
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"Bearer {forged}"}
+    )
+
+    assert response.status_code == 401
+
+
 @pytest.mark.parametrize("hours", [0, -1])
 def test_a_ttl_that_is_not_positive_is_refused(hours):
     with pytest.raises(ValueError):
