@@ -20,7 +20,7 @@ from app.tenancy import set_tenant
 TENANT_TABLES = ["tenant", "document", "chunk", "conversation", "message"]
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 # Modules allowed to read the admin or maintenance credentials (R-TEN-05).
-CREDENTIAL_READERS = {"migrate.py", "ingest.py"}
+CREDENTIAL_READERS = {"migrate.py", "ingest.py", "seed.py"}  # R-TEN-05: worker and seed
 
 
 @pytest.fixture

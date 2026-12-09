@@ -1,0 +1,98 @@
+# T-027 — Seed command
+
+- **Status:** spec-ready
+- **Milestone:** M2
+- **Critical:** no
+- **Implementer:** AGY
+- **Reviewer:** Claude Code
+- **Branch:** `feat/T-027-seed`
+- **Rework rounds:** 0
+
+## Spec (writer)
+
+**Goal.** `python -m app.seed` builds both showcase tenants from scratch:
+- the clinic tenant from the Markdown sources;
+- the aviation tenant from the pinned FAA files.
+
+It refuses bad inputs before it touches the database, and a second run changes nothing. `--estimate` reports the cost of the paid indexing without spending anything.
+
+**Requirements covered.**
+- `R-ING-06`
+- `R-ING-03`, checked on the seeded documents
+- `R-TEN-05`: `seed` is one of the two maintenance-role users
+
+**Read first.**
+- `docs/decisions.md`: D-027 (the rules of this task), D-020 (clinic pages), D-017 (paid indexing), D-005 (page numbers).
+- `docs/spec/architecture.md`, sections 3, 9 and 10.
+- `seed/tenants.yaml`, `seed/manifest.yaml`, `seed/clinic/documents.yaml` and one `seed/clinic/*.md`.
+- `apps/api/app/ingest.py`: `add_document`, `DocumentMeta`, `Ingestor`, `main`. Follow how it reads `DATABASE_URL` and `DATABASE_URL_MAINTENANCE`.
+- `apps/api/app/golden_check.py`: `check_golden_file`.
+- `apps/api/app/chunking.py`, `apps/api/app/pdf.py`, `apps/api/app/providers.py` (`ProviderLayer.embed_documents`).
+- `apps/api/tests/pdf_fixtures.py`: a PDF writer with no dependency, to build on.
+
+**What to build.**
+
+1. **New module `apps/api/app/seed.py`.**
+   - `class SeedError(Exception)` for every refusal. The message names the file, document or check at fault.
+   - `build_clinic_pdfs(clinic_dir: Path, out_dir: Path) -> list[Path]` writes `<out_dir>/<slug>.pdf` for each entry of `documents.yaml`, in file order, following D-027 point 3. Raise `SeedError` in two cases:
+     - a source page does not fit one PDF page (say which file and which page);
+     - the page count differs from the entry's `pages`.
+   - `estimate_seed(*, seed_dir, golden_dir, cache_dir, fetch, chunk_chars, chunk_overlap, price_in) -> Estimate` runs D-027 points 2 and 6 for both tenants and touches no database.
+     - `Estimate` has `documents`, `pages`, `characters`, `chunks`, `tokens` and `cost_usd`.
+     - `characters` is the total length of the chunk texts that would be embedded.
+     - `tokens = characters // 4`.
+     - `cost_usd = tokens * price_in / 1_000_000`.
+   - `run_seed(*, seed_dir, golden_dir, cache_dir, data_dir, maintenance_url, app_url, embed, embedding_model, chunk_chars, chunk_overlap, fetch) -> SeedReport` runs D-027 points 1 to 5.
+     - `SeedReport` has at least `added`, `skipped` and `ready`.
+     - It processes the pending documents with `Ingestor.run_once` until no pending document is left.
+     - If any document of the seed ends `failed`, it raises `SeedError`.
+   - `fetch(url: str, destination: Path) -> None` downloads one file. The command passes a real downloader. Use `urllib`, with the `User-Agent` of `app.providers.USER_AGENT`, writing to a temporary name, then renaming. Tests pass a fake.
+   - Cache layout:
+     - `<cache_dir>/aviation/<slug>.pdf` for the downloads;
+     - `<cache_dir>/clinic/<slug>.pdf` for the built PDFs.
+     - `golden_check` runs on each of these folders.
+     - A tenant's `documents:` field in `tenants.yaml` says where its documents come from: `clinic` for `seed/clinic/`, `manifest` for `seed/manifest.yaml`.
+   - `DocumentMeta` takes `title`, `source_url` (the `url`, aviation only), `revision`, `effective_date` and `language` from the YAML.
+2. **Command.** `python -m app.seed [--estimate] [--data-dir PATH] [--cache-dir PATH]`, run from `apps/api`.
+   - Defaults: `DATA_DIR` from `Settings`, and `<repository>/seed/.cache`. The seed and golden folders are those of the repository.
+   - The command reads `DATABASE_URL`, `DATABASE_URL_MAINTENANCE`, `ProviderSettings` and `Settings` (chunk sizes) from the environment.
+   - Embedding uses `ProviderLayer.embed_documents` with a `PgUsageStore`, like `ingest.main`.
+   - It prints a short summary. It never prints a URL with credentials or any key.
+   - `--estimate` needs no database URL and no provider key.
+3. **Dependency.** Add `pyyaml` (MIT) with `uv add pyyaml`; it is the only new dependency.
+4. **`AGENTS.md`, section 8.** Add the rows for `uv run --env-file ../../.env python -m app.seed --estimate` and `uv run --env-file ../../.env python -m app.seed --data-dir ../../data`.
+   - On Windows, `DATA_DIR` comes from `--data-dir`.
+   - Mark the second command as paid: it indexes with the paid key (D-017), and the orchestrator runs it only after the owner sees the estimate.
+5. **Tests by the writer, already committed:**
+   - `seed/tenants.yaml`;
+   - `.gitignore` entries for `seed/.cache/` and `data/`;
+   - in `tests/test_isolation.py`, `seed.py` added to `CREDENTIAL_READERS`, because `R-TEN-05` names `seed`.
+
+Nothing is hard-coded except the D-027 layout constants: page size, margins, font size and leading are fixed by the decision and named at the top of `seed.py`. Chunk sizes and the embedding price come from settings.
+
+**Acceptance tests.** The writer commits them on the branch before implementation. They use the test Postgres (`db` fixture), a fake `fetch` and a fake `embed`, so no network and no provider.
+- `apps/api/tests/test_seed.py`:
+  - D-020 and D-027 point 3: `test_the_clinic_pdfs_have_the_listed_pages_and_pass_the_golden_check`, `test_clinic_pages_carry_no_markdown_marks`, `test_the_same_sources_build_the_same_bytes`, `test_a_source_page_too_long_for_one_pdf_page_is_an_error`.
+  - `R-ING-06`: `test_seed_builds_both_showcase_tenants`, `test_running_seed_twice_changes_nothing`, `test_seed_brings_an_edited_tenant_back_to_the_file`.
+  - `R-ING-03`: `test_seeded_documents_record_their_metadata`.
+  - D-027 points 2 and 4: `test_a_wrong_hash_aborts_with_an_error_and_writes_nothing`, `test_a_cached_file_with_a_wrong_hash_is_downloaded_again`, `test_a_golden_quote_missing_from_the_pdfs_aborts_before_the_database`, `test_a_failed_seed_document_stops_a_rerun`.
+  - D-027 point 6: `test_the_estimate_writes_nothing_and_calls_no_provider`.
+- `apps/api/tests/test_isolation.py`: `seed.py` is allowed to read the maintenance credentials.
+
+**Verification.** From `apps/api`, with `docker compose up -d db`:
+- `uv run --env-file ../../.env pytest`: every test passes.
+- `uv run ruff check .` and `uv run ruff format --check .`: clean.
+- The implementer does not run the real seed or the real estimate: both download about 123 MB from faa.gov, and the full seed makes paid calls. The orchestrator runs `--estimate`, shows the result to the owner, and runs the paid seed only after the owner approves.
+
+**Out of scope.**
+- A compose service or production job for `seed` (M5).
+- Starting the worker in the API (T-033).
+- The `ready`/`failed` race between two workers (T-033).
+- Any change to `Ingestor`, `golden_check`, the golden sets or the sources: they are frozen.
+- The evaluation runner (T-028).
+
+## Spec check (implementer, before any code)
+
+## Handoff (implementer)
+
+## Review (reviewer)

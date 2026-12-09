@@ -1,0 +1,37 @@
+# Showcase tenants built by `seed` (T-027, D-027, R-ING-06). `seed` inserts each slug once and
+# brings an existing row back to these values; running it twice changes nothing.
+# Suggested questions follow R-UI-02 (one must be refused, one is in the other language);
+# notices follow R-UI-06. Showcase tenants allow any origin (R-WID-04).
+
+tenants:
+  - slug: clinic
+    name: Clínica Serra Clara
+    kind: showcase
+    default_locale: pt
+    public_key: pk_showcase_clinic
+    allowed_origins: ["*"]
+    documents: clinic
+    modules:
+      suggested_questions:
+        - Qual é o endereço da clínica?
+        - Posso mandar mensagem no WhatsApp da clínica para perguntar sobre um sintoma?
+        - Preciso usar máscara dentro da Clínica Serra Clara?
+        - Is parking free when I come to the clinic?
+      notices:
+        - A Clínica Serra Clara é fictícia. Os documentos foram escritos para esta demonstração.
+
+  - slug: aviation
+    name: FAA Maintenance Library
+    kind: showcase
+    default_locale: en
+    public_key: pk_showcase_aviation
+    allowed_origins: ["*"]
+    documents: manifest
+    modules:
+      suggested_questions:
+        - When an Emergency Airworthiness Directive is first issued, who is legally bound by it?
+        - According to Bernoulli's principle, what happens to the static pressure of a fluid at points where its velocity increases?
+        - How often should a turbine engine's compressor be water-washed, and what cleaning solution should be used?
+        - Posso usar água quente ou vapor diretamente para aquecer uma peça de acrílico antes de moldá-la?
+      notices:
+        - This demo uses only public FAA documents. Do not use it for operational or maintenance decisions.
