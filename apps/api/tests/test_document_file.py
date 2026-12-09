@@ -417,7 +417,9 @@ def test_the_file_route_logs_no_token(api, world, caplog):
         client.get(expired)
         client.get(f"/v1/documents/{world['handbook']}/file?t={token}x")
 
-    lines = " ".join(record.getMessage() for record in caplog.records)
+    # The test client logs its own requests (httpx); only the server side is checked.
+    server = [record for record in caplog.records if not record.name.startswith("httpx")]
+    lines = " ".join(record.getMessage() for record in server)
     assert token not in lines
     assert old_token not in lines
 

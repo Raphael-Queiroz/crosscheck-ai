@@ -82,7 +82,7 @@ No other new key. Nothing is hard-coded: the expiry comes from `VISITOR_TOKEN_TT
   - `test_the_data_dir_setting_defaults_to_slash_data`
   - `test_the_api_container_mounts_the_files_read_only`
 
-`apps/api/tests/test_messages.py`: the writer changes one line of `test_the_exchange_is_stored_with_its_usage`. The stored sources are compared with the response sources after the signature is removed, because D-026 point 4 stores unsigned urls.
+`apps/api/tests/test_messages.py`: the writer changes `test_an_english_question_gets_a_verified_answer_with_sources_and_usage` (the source `url` is signed) and one line of `test_the_exchange_is_stored_with_its_usage`. The stored sources are compared with the response sources after the signature is removed, because D-026 point 4 stores unsigned urls.
 
 **Verification.** From `apps/api`, with `docker compose up -d db`:
 - `uv run --env-file ../../.env pytest`: every test passes.
