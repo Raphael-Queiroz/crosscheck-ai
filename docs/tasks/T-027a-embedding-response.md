@@ -129,13 +129,17 @@ Every limit stays in configuration. No new dependency.
 ## Handoff (implementer)
 
 **What changed.**
-- `apps/api/app/providers.py` — adds `POSTGRES_INT_MAX = 2_147_483_647` and `ProviderSettings.provider_error_max_chars` (default `200`, `gt=0`); updates `urllib_transport` to return `HttpResponse(200, lowered, b"")` when body reading fails after HTTP 200; hardens `PgUsageStore.adjust_paid` with `bigint` arithmetic saturated at `POSTGRES_INT_MAX`; updates `_token_counts` and adds `_checked_micro` so `0` input tokens on non-empty input, non-finite costs, or values past `POSTGRES_INT_MAX` are treated as unreadable usage and keep the reservation; updates `_attempt` and `_paid_embed` so paid calls keep their charge after HTTP 200 (adjusted to readable `usage` when present, otherwise keeping `reserved`, while failed `Generation.cost_usd` stays `0.0`); replaces `_embed_call` parsing with `_parse_embedding_data` (order-preserved when no item has `index`, sorted when every item has a plain `int` `index` in `0..len(texts)-1` with no duplicates, rejecting mixed/`null`/`bool` indices and non-list/non-finite/`bool` embeddings); adds `_extract_error_message` (object and list-wrapped `error.message`, including on HTTP 200) and `_scrub_provider_text` (single-line collapse, URL userinfo stripping, raw + URL-encoded key and base-URL password redaction, verbatim input replacement with `[input]`, then truncation to `provider_error_max_chars`); logs every embedding `ProviderError` (including missing `EMBED_PAID_API_KEY`) and `embed_query` free-key fallback at WARNING on `app.providers`.
+- `apps/api/app/providers.py` — adds `POSTGRES_INT_MAX = 2_147_483_647` and `ProviderSettings.provider_error_max_chars` (default `200`, `gt=0`); updates `urllib_transport` to return `HttpResponse(200, lowered, b"")` when body reading fails after HTTP 200; hardens `PgUsageStore.adjust_paid` with `bigint` arithmetic saturated at `POSTGRES_INT_MAX`; updates `_token_counts` and adds `_checked_micro` so `0` input tokens on non-empty input, non-finite costs, or values past `POSTGRES_INT_MAX` are treated as unreadable usage and keep the reservation; updates `_attempt` and `_paid_embed` so paid calls keep their charge after HTTP 200 (adjusted to readable `usage` when present, otherwise keeping `reserved`, while failed `Generation.cost_usd` stays `0.0`); replaces `_embed_call` parsing with `_parse_embedding_data` (reworked for B1: missing `index` counts as `0`, every present `index` must be a plain `int` — rejecting `null`/`bool`/non-int — and the resulting indexes must form a permutation of `0..len(texts)-1` with no duplicates, including multiple items missing `index`, placing vectors by index, and checking embedding dimensions and finite non-bool numeric values); adds `_extract_error_message` (object and list-wrapped `error.message`, including on HTTP 200) and `_scrub_provider_text` (single-line collapse, URL userinfo stripping, raw + URL-encoded key and base-URL password redaction, verbatim input replacement with `[input]`, then truncation to `provider_error_max_chars`); logs every embedding `ProviderError` (including missing `EMBED_PAID_API_KEY`) and `embed_query` free-key fallback at WARNING on `app.providers`.
 - `.env.example` — adds `PROVIDER_ERROR_MAX_CHARS=` with a comment.
 - `apps/api/app/ingest.py` — wraps `Ingestor.run_once` processing in `tenant_scope(tenant_id)` and logs a WARNING with document id, tenant id, error text, and `extra={"tenant_id", "document_id"}` on `ProviderError` while keeping `failure_reason = "embedding_failed"`.
 - `apps/api/app/seed.py` — calls `configure_logging()` in `main()` on full runs (after `--estimate` returns); in `run_seed()`, checks tracked seed documents after each `Ingestor.run_once()` and stops immediately with `SeedError` naming the failed document and instructing to rerun with `--retry-failed` while leaving remaining seed documents `pending`.
 - `AGENTS.md` — updates section 8's live-tests row to note that the same command runs the embedding-order test on the free embedding key (`R-LLM-05`, US$ 0).
-- `apps/api/tests/test_providers_unit.py` — narrows `test_every_failed_paid_embedding_releases_its_reservation` to `400` and `401` (per spec check #1) and adds 47 unit tests covering mid-body transport read failures, all malformed embedding/index/value shapes, HTTP 200 usage settlement and zero/overflow bounds on embeddings and paid chat slots, object/list/non-JSON/transport error formatting, scrubbing and truncation, missing paid key warning, and free-key fallback/200-error handling.
+- `apps/api/tests/test_providers_unit.py` — narrows `test_every_failed_paid_embedding_releases_its_reservation` to `400` and `401` (per spec check #1) and adds 52 unit tests covering mid-body transport read failures, all malformed embedding/index/value shapes (reworked for B1: renamed `mixed-index` to `duplicate-zero-explicit-and-missing`, added `duplicate-zero-both-missing` and `wrong-vector-count`, added `"index": 1` on the 2-item embedding-value cases and exact `HTTP 200 (<reason>)` assertions so each case hits its intended validator, added positive tests for `[missing, 1, 2]` and shuffled `[2, missing, 1]`, and added the 3-item `[0, missing, missing]` duplicate-index rejection test), HTTP 200 usage settlement and zero/overflow bounds on embeddings and paid chat slots, object/list/non-JSON/transport error formatting, scrubbing and truncation, missing paid key warning, and free-key fallback/200-error handling.
 - `apps/api/tests/test_embedding_charges_db.py` — 5 tests (4 Postgres-backed using the real `db` fixture, no fake database, plus 1 CLI test) covering `PgUsageStore` HTTP 200 usage persistence and `int4` saturation, `Ingestor.run_once` `tenant_scope` propagation and structured WARNING logging, `run_seed` stop-at-first-failure + `--retry-failed` recovery, unrelated sandbox document failure isolation, and `seed.main` calling `configure_logging()` only on full runs.
+
+**Rework after spec correction (B1).**
+- `apps/api/app/providers.py` (`_parse_embedding_data`): removed the all-or-none `has_index` split and `mixed index fields` error; each item now resolves `idx = item["index"] if "index" in item else 0`, followed by plain-`int`, range, duplicate, and `expected_count` checks (proving a permutation of `0..len(texts)-1`) and sorting by `idx`.
+- `apps/api/tests/test_providers_unit.py`: updated `test_malformed_embedding_shapes_are_provider_errors_that_keep_charge` (`duplicate-zero-explicit-and-missing`, `duplicate-zero-both-missing`, `wrong-vector-count`, valid `index: 1` on the embedding-value cases, exact reason checks), added `test_missing_index_counts_as_zero_and_places_vectors_by_index` (`[missing, 1, 2]` and `[2, missing, 1]`), and added `test_explicit_zero_plus_two_missing_indexes_is_rejected_and_keeps_charge` (`[0, missing, missing]`).
 
 **Verification output.**
 - `Set-Location apps/api; uv run ruff check .; uv run ruff format --check .` (exit 0):
@@ -145,19 +149,19 @@ Every limit stays in configuration. No new dependency.
   ```
 - `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_embedding_charges.py tests/test_embedding_charges_db.py tests/test_providers.py tests/test_providers_db.py tests/test_providers_unit.py tests/test_ingest.py tests/test_seed.py tests/test_seed_db.py tests/test_seed_unit.py tests/test_env_example.py` (exit 0):
   ```
-  tests\test_embedding_charges.py ..............                           [  6%]
+  tests\test_embedding_charges.py ..............                           [  5%]
   tests\test_embedding_charges_db.py .....                                 [  8%]
   tests\test_providers.py ...........................................      [ 26%]
-  tests\test_providers_db.py ........                                      [ 30%]
-  tests\test_providers_unit.py ........................................... [ 49%]
-  ................................................                         [ 70%]
+  tests\test_providers_db.py ........                                      [ 29%]
+  tests\test_providers_unit.py ........................................... [ 48%]
+  .....................................................                    [ 70%]
   tests\test_ingest.py .................                                   [ 77%]
-  tests\test_seed.py .................                                     [ 84%]
+  tests\test_seed.py .................                                     [ 85%]
   tests\test_seed_db.py ....                                               [ 86%]
   tests\test_seed_unit.py ..............................                   [ 99%]
   tests\test_env_example.py .                                              [100%]
 
-  ============================ 230 passed in 38.63s =============================
+  ============================ 235 passed in 40.87s =============================
   ```
 - `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 1 in sandbox — see Notes):
   ```
@@ -169,14 +173,14 @@ Every limit stays in configuration. No new dependency.
   ...
   FAILED tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent
   FAILED tests/test_transport_user_agent.py::test_the_user_agent_is_never_urllib_default
-  ======= 2 failed, 900 passed, 3 skipped, 1 warning in 74.27s (0:01:14) ========
+  ======= 2 failed, 905 passed, 3 skipped, 1 warning in 104.80s (0:01:44) =======
   ```
 
 **Deviations from the spec.**
 None.
 
 **Notes.**
-- In the full-suite run inside the Windows sandbox, `tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent` and `test_the_user_agent_is_never_urllib_default` failed with `HttpResponse(status=400, ..., body=b'Direct IP access is not allowed\n')` because the sandbox HTTP proxy intercepts `urllib` requests to the local `127.0.0.1` test server. All other 900 tests passed (including all Postgres DB tests and all T-027a acceptance tests); the 3 skips are `tests/test_answer_live.py` (which requires `CROSSCHECK_LIVE_TESTS=1` and the real free key, left for the reviewer).
+- In the full-suite run inside the Windows sandbox, `tests/test_transport_user_agent.py::test_a_request_leaves_with_the_app_user_agent` and `test_the_user_agent_is_never_urllib_default` failed with `HttpResponse(status=400, ..., body=b'Direct IP access is not allowed\n')` because the sandbox HTTP proxy intercepts `urllib` requests to the local `127.0.0.1` test server. All other 905 tests passed (including all Postgres DB tests and all T-027a acceptance tests); the 3 skips are `tests/test_answer_live.py` (which requires `CROSSCHECK_LIVE_TESTS=1` and the real free key, left for the reviewer).
 - New seed DB and CLI tests were placed in `apps/api/tests/test_embedding_charges_db.py` because `apps/api/tests/test_seed_*.py` matched a workspace write-deny rule (guarding `test_seed.py`).
 - No acceptance test, `docs/spec/*`, or `docs/decisions.md` was modified, and no new dependency was added; changes are left unstaged on `fix/T-027a-embedding-response` for the orchestrator.
 

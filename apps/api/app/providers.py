@@ -407,29 +407,24 @@ def _parse_embedding_data(
     if any(not isinstance(item, dict) for item in raw_items):
         return None, "invalid data item"
 
-    has_index = ["index" in item for item in raw_items]
-    if any(has_index):
-        if not all(has_index):
-            return None, "mixed index fields"
-        seen: set[int] = set()
-        indexed: list[tuple[int, dict[str, Any]]] = []
-        for item in raw_items:
-            idx = item["index"]
-            if isinstance(idx, bool) or not isinstance(idx, int):
-                return None, "invalid index"
-            if idx < 0 or idx >= expected_count:
-                return None, "index out of range"
-            if idx in seen:
-                return None, "duplicate index"
-            seen.add(idx)
-            indexed.append((idx, item))
-        indexed.sort(key=lambda pair: pair[0])
-        items = [item for _, item in indexed]
-    else:
-        items = raw_items
+    seen: set[int] = set()
+    indexed: list[tuple[int, dict[str, Any]]] = []
+    for item in raw_items:
+        idx = item["index"] if "index" in item else 0
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            return None, "invalid index"
+        if idx < 0 or idx >= expected_count:
+            return None, "index out of range"
+        if idx in seen:
+            return None, "duplicate index"
+        seen.add(idx)
+        indexed.append((idx, item))
 
-    if len(items) != expected_count:
+    if len(indexed) != expected_count:
         return None, "wrong vector count"
+
+    indexed.sort(key=lambda pair: pair[0])
+    items = [item for _, item in indexed]
 
     vectors: list[list[float]] = []
     for item in items:

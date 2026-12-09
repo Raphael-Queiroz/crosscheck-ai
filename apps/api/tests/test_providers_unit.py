@@ -425,71 +425,133 @@ def test_transport_read_failure_after_non_200_raises_transport_error(monkeypatch
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("payload", "expected_reason"),
     [
-        {"data": "not-a-list"},
-        {"data": ["not-a-dict"]},
-        {"data": None},
-        [1, 2, 3],
-        {
-            "data": [
-                {"index": 0, "embedding": [0.1] * EMBED_DIM},
-                {"embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": None, "embedding": [0.1] * EMBED_DIM},
-                {"index": 1, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": False, "embedding": [0.1] * EMBED_DIM},
-                {"index": True, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": 0.0, "embedding": [0.1] * EMBED_DIM},
-                {"index": 1.0, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": "0", "embedding": [0.1] * EMBED_DIM},
-                {"index": "1", "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": 0, "embedding": [0.1] * EMBED_DIM},
-                {"index": 0, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": -1, "embedding": [0.1] * EMBED_DIM},
-                {"index": 0, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {
-            "data": [
-                {"index": 0, "embedding": [0.1] * EMBED_DIM},
-                {"index": 2, "embedding": [0.2] * EMBED_DIM},
-            ]
-        },
-        {"data": [{"embedding": "1234"}, {"embedding": [0.2] * EMBED_DIM}]},
-        {"data": [{"embedding": [True, 0.1, 0.2, 0.3]}, {"embedding": [0.2] * EMBED_DIM}]},
-        {"data": [{"embedding": ["0.1", 0.2, 0.3, 0.4]}, {"embedding": [0.2] * EMBED_DIM}]},
-        {"data": [{"embedding": [10**400, 0.1, 0.2, 0.3]}, {"embedding": [0.2] * EMBED_DIM}]},
+        ({"data": "not-a-list"}, "invalid data"),
+        ({"data": ["not-a-dict"]}, "invalid data item"),
+        ({"data": None}, "no data"),
+        ([1, 2, 3], "invalid response"),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [0.1] * EMBED_DIM},
+                    {"embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": None, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": False, "embedding": [0.1] * EMBED_DIM},
+                    {"index": True, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0.0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 1.0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": "0", "embedding": [0.1] * EMBED_DIM},
+                    {"index": "1", "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "duplicate index",
+        ),
+        (
+            {
+                "data": [
+                    {"index": -1, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 0, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "index out of range",
+        ),
+        (
+            {
+                "data": [
+                    {"index": 0, "embedding": [0.1] * EMBED_DIM},
+                    {"index": 2, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "index out of range",
+        ),
+        ({"data": [{"embedding": [0.1] * EMBED_DIM}]}, "wrong vector count"),
+        (
+            {"data": [{"embedding": "1234"}, {"index": 1, "embedding": [0.2] * EMBED_DIM}]},
+            "missing or invalid embedding",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [True, 0.1, 0.2, 0.3]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid embedding value",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": ["0.1", 0.2, 0.3, 0.4]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "invalid embedding value",
+        ),
+        (
+            {
+                "data": [
+                    {"embedding": [10**400, 0.1, 0.2, 0.3]},
+                    {"index": 1, "embedding": [0.2] * EMBED_DIM},
+                ]
+            },
+            "non-finite embedding value",
+        ),
     ],
     ids=[
         "data-not-list",
         "data-item-not-dict",
         "data-null",
         "top-level-list",
-        "mixed-index",
+        "duplicate-zero-explicit-and-missing",
+        "duplicate-zero-both-missing",
         "index-null",
         "index-bool",
         "index-float",
@@ -497,21 +559,67 @@ def test_transport_read_failure_after_non_200_raises_transport_error(monkeypatch
         "duplicate-index",
         "negative-index",
         "index-too-large",
+        "wrong-vector-count",
         "embedding-string",
         "embedding-bool-item",
         "embedding-str-item",
         "embedding-huge-int",
     ],
 )
-def test_malformed_embedding_shapes_are_provider_errors_that_keep_charge(payload):
+def test_malformed_embedding_shapes_are_provider_errors_that_keep_charge(payload, expected_reason):
     store, clock = MemoryUsageStore(), Clock()
     raw = json.dumps(payload).encode()
     providers_, _ = layer(
         settings([slot("a")]), lambda *_: respond(200, raw), store=store, clock=clock
     )
 
-    with pytest.raises(ProviderError, match="HTTP 200"):
+    with pytest.raises(ProviderError) as failure:
         providers_.embed_documents(["first text", "second text"])
+
+    assert f"HTTP 200 ({expected_reason})" in str(failure.value)
+    assert store.paid_spent_micro_usd(clock()) > 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [
+            {"embedding": [1.0, 0.0, 0.0, 0.0]},
+            {"index": 1, "embedding": [2.0, 0.0, 0.0, 0.0]},
+            {"index": 2, "embedding": [3.0, 0.0, 0.0, 0.0]},
+        ],
+        [
+            {"index": 2, "embedding": [3.0, 0.0, 0.0, 0.0]},
+            {"embedding": [1.0, 0.0, 0.0, 0.0]},
+            {"index": 1, "embedding": [2.0, 0.0, 0.0, 0.0]},
+        ],
+    ],
+    ids=["missing-zero-in-order", "missing-zero-shuffled"],
+)
+def test_missing_index_counts_as_zero_and_places_vectors_by_index(data):
+    providers_, _ = layer(settings([slot("a")]), lambda *_: respond(200, {"data": data}))
+
+    vectors = providers_.embed_documents(["first", "second", "third"])
+
+    assert [vector[0] for vector in vectors] == [1.0, 2.0, 3.0]
+
+
+def test_explicit_zero_plus_two_missing_indexes_is_rejected_and_keeps_charge():
+    store, clock = MemoryUsageStore(), Clock()
+    answer = respond(
+        200,
+        {
+            "data": [
+                {"index": 0, "embedding": [1.0] * EMBED_DIM},
+                {"embedding": [2.0] * EMBED_DIM},
+                {"embedding": [3.0] * EMBED_DIM},
+            ]
+        },
+    )
+    providers_, _ = layer(settings([slot("a")]), lambda *_: answer, store=store, clock=clock)
+
+    with pytest.raises(ProviderError, match=r"HTTP 200 \(duplicate index\)"):
+        providers_.embed_documents(["first", "second", "third"])
 
     assert store.paid_spent_micro_usd(clock()) > 0
 
