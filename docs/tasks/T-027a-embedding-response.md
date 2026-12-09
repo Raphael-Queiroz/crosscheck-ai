@@ -73,6 +73,60 @@ Every limit stays in configuration. No new dependency.
 
 ## Spec check (implementer, before any code)
 
+**Contradictions and questions.**
+
+1. **Existing unit test contradicts point 2 (`apps/api/tests/test_providers_unit.py:257-274`).** `test_every_failed_paid_embedding_releases_its_reservation` (a T-021 implementer test, not an acceptance test) asserts `paid_spent_micro_usd == 0` for `respond(200, b"{")` (`bad-json`) and `respond(200, {"data": [{"index": 0, "embedding": [0.1]}]})` (`wrong-size`), alongside `400` and `401`. Point 2 and `test_paid_embedding_answered_200_but_unreadable_keeps_its_charge` require both `200` cases to keep their charge. Confirm the implementer should narrow that test in `test_providers_unit.py` to the non-200 cases (`400`, `401`).
+2. **Point 1 — `"index": null` and strict types in `_embed_call` (`apps/api/app/providers.py:565-572`).**
+   - Does `{"index": None, "embedding": [...]}` count as "has `index`" (malformed -> `ProviderError`) or "no `index`"? Proposal: check `"index" in item`, so `"index": None` is a `ProviderError`.
+   - Confirm `index` must be a plain `int` (rejecting `bool` — in Python `isinstance(True, int)` is `True`, so `False`/`True` would pass as `0`/`1` — as well as `float` and `str`), `data` must be a `list` of `dict`s, and each `embedding` must be a `list` of finite numbers (`int | float`, not `bool`, `math.isfinite`), rejecting strings (e.g. `"1234"`) and `NaN`/`Infinity` (which Python's `json.loads` accepts by default and which currently fail later in `ingest._vector_literal` as `internal_error` or in Postgres `search`).
+3. **Point 2 — reading `usage` on an unusable HTTP 200, and `Generation.cost_usd` / `message.cost_usd`.**
+   - In `_attempt` (`providers.py:474-478`), `usage = data.get("usage")` currently runs *after* `data["choices"][0]["message"]["content"]`, so `{"choices": [], "usage": {...}}` ignores `usage`; likewise `_embed_call` (`:565-573`) skips `usage` when `data` fails validation. Confirm both `_attempt` and `_paid_embed` should read `usage` whenever a 200 body parses as a JSON `dict` and adjust the paid counter to that cost even when `content` or `vectors` are unusable, falling back to `reserved` otherwise. (Note: `chat_ok(content=None)` in `test_embedding_charges.py:89` includes `usage: 100/50`.)
+   - Confirm that on a failed paid 200 call, only `usage_counter` keeps the charge: `generate()` still returns `Generation(outcome="error", cost_usd=0.0)` and `create_message` (`main.py:284-285`) still records `message.cost_usd = 0.0` when `embed_query` raises `ProviderError`.
+4. **Point 3 — error-reason shapes, `TransportError`, missing paid key, and free-key fallback.**
+   - Google/Gemini errors can arrive wrapped in a JSON list `[{"error": {"message": "..."}}]` (`tests/provider_fakes.py:110-136`) as well as an object `{"error": {"message": "..."}}`. Confirm the extractor should handle both shapes (and when a 200 body has `error.message` instead of `data`, report that reason too), while never echoing raw non-JSON error bodies (e.g. HTML 502 pages — just `HTTP <status>`).
+   - `urllib_transport` (`providers.py:149`) raises `TransportError(type(error).__name__)`, so `str(error)` holds the underlying transport error type (`TimeoutError`, `URLError`, etc.) while `type(error).__name__` is always `TransportError`. Confirm embedding failures on `TransportError` should format `str(error) or type(error).__name__` (kept on one line, scrubbed).
+   - For `_paid_embed` when `EMBED_PAID_API_KEY` is missing (`providers.py:534`, before any HTTP call): confirm the message stays `"EMBED_PAID_API_KEY is not set"` and is also logged at WARNING on `app.providers`.
+   - When `embed_query` falls back from the free key to the paid key on 429/5xx/`TransportError` (`providers.py:517-518`, no `ProviderError` raised if the paid key succeeds), should the fallback WARNING stay as is or include the free-key status/reason?
+5. **Point 5 — `configure_logging()` in `app.seed.main` (`apps/api/app/seed.py:1095`, `apps/api/app/logs.py:53-60`).** `configure_logging()` adds a JSON `StreamHandler(sys.stdout)` at `INFO` level. Should `app.seed.main` call it at the start of `main()` (all modes, which would mix any `pypdf` warnings into stdout during `--estimate`) or only on a full run (after the `--estimate` branch returns)?
+
+**Attack and edge cases not covered by the spec (`Critical: yes`).**
+
+6. **Connection drop or timeout mid-body after HTTP 200 headers (`providers.py:135-149`).** Once `urlopen` returns `response`, `response.status` is already known to be `200`, but if `response.read()` then raises `http.client.IncompleteRead` or `TimeoutError` (`OSError`), `urllib_transport` converts it to `TransportError` and releases the paid reservation even though the provider already answered 200 and billed the call. Similarly, a request that times out right at `LLM_REQUEST_TIMEOUT_SECONDS` after server-side computation raises `TransportError` and releases the reservation (and `_paid_embed` has no cooldown on `TransportError`). Is releasing on every `TransportError` accepted for Stage 1 (with the prepaid no-reload account as backstop), or should a read failure after `response.status == 200` in `urllib_transport` return `HttpResponse(200, lowered, b"")` so the charge stays?
+7. **Malicious or broken `usage` values on HTTP 200 (`providers.py:274-290`, `0001_initial.sql:102`).**
+   - **Zero-token `usage` refunding a 200:** `_token_counts` accepts `0`. A 200 response with unusable content/vectors and `{"usage": {"prompt_tokens": 0, "completion_tokens": 0}}` (or `prompt_tokens: 0` on embeddings) would adjust the counter by `-reserved`, reducing the charge to `0` despite HTTP 200. Should valid `0`-token `usage` adjust to `0`, or should a 200 with zero reported tokens on non-empty input keep `reserved`?
+   - **Integer/float overflow in `usage`:** `usage_counter.count` is Postgres `int` (32-bit signed, max `2,147,483,647`), and `_micro` runs `math.ceil(tokens * price - 1e-9)`. An absurd `prompt_tokens` / `completion_tokens` (e.g. `10**20` or `10**308`) raises `OverflowError` in `_micro` or `NumericValueOutOfRange` in `PgUsageStore.adjust_paid`, crashing `generate()` instead of returning `Generation`. Should any `usage` whose micro-USD cost is non-finite or exceeds `int32` be treated as unreadable (keeping `reserved`)?
+8. **Repeated paid HTTP 200 unusable responses draining `PAID_DAILY_CAP_USD` without cooldown.** In `_attempt`, HTTP 200 with unusable content returns `(None, FAILURE)` without calling `_rest`. Because such 200s now stay charged, a paid slot repeatedly returning 200 with `content: null` while free slots are resting will be charged on every incoming request until `PAID_DAILY_CAP_USD` is hit. Likewise, `seed` (`while ingestor.run_once(): pass`) continues through remaining pending documents after one fails on a 200 unreadable batch, paying one batch reservation per document. Confirm relying on `PAID_DAILY_CAP_USD` (no cooldown on 200 unusable, no change to `seed`'s loop) is intended.
+9. **Provider echoing secrets or visitor/document text inside `error.message`, and oversized `error.message`.** Even if our code never inserts keys, URL credentials, or request bodies, a provider or proxy can echo them inside JSON `error.message` (which would also violate D-025 point 6 if a visitor question or uploaded PDF chunk is logged), or return a multi-kilobyte `error.message` with control characters.
+   - Proposal: always collapse whitespace to one line (`" ".join(msg.split())`) and scrub the active key (raw and URL-encoded), `embed_base_url` password, and any `scheme://userinfo@host` credentials from `error.message` (and from `TransportError` text).
+   - Should we also scrub echoed request inputs (`texts`) from `error.message`, and should `error.message` be truncated (if so, please name the limit in the spec so there is no unconfigured magic number)?
+10. **Structured `tenant_id` on `app.providers` logs during ingestion (`R-OPS-02`, `apps/api/app/ingest.py:180-204`).** `Ingestor.run_once` does not currently wrap `_process_document` in `with tenant_scope(tenant_id):`, so the `app.providers` WARNING emitted during `self.embed(...)` will lack `tenant_id` in JSON output unless `run_once` enters `tenant_scope(tenant_id)` (in addition to passing `extra={"tenant_id": str(tenant_id), "document_id": str(document_id)}` and including both IDs and the error text in the `app.ingest` WARNING message). Confirm wrapping `run_once` in `tenant_scope(tenant_id)` is desired.
+
+**Writer's answers (2026-12-09).**
+1. Yes: narrow `test_every_failed_paid_embedding_releases_its_reservation` to the non-200 cases (`400`, `401`). The two 200 cases are now covered the other way by the acceptance tests.
+2. `"index" in item` decides, so `"index": null` is a `ProviderError`. Strict types as proposed:
+   - `data` is a list of dicts;
+   - `index` is a plain `int`, not a `bool`;
+   - each `embedding` is a list of finite `int` or `float` values, not `bool`, checked with `math.isfinite`.
+3. Yes: whenever a 200 body parses as a JSON object, read `usage` and charge its cost, otherwise the reservation. Only `usage_counter` keeps the charge of a failed call: `Generation.cost_usd` stays `0.0` and `message.cost_usd` is unchanged.
+4. Error reasons:
+   - Both shapes, `{"error": {"message": ...}}` and `[{"error": {"message": ...}}]`, including on a 200 that has `error` instead of `data`. A body that is not JSON gives only `HTTP <status>`.
+   - For a `TransportError`, use `str(error) or type(error).__name__`.
+   - A missing paid key keeps its message and is also logged at WARNING.
+   - The free-key fallback warning in `embed_query` uses the same formatter (status and reason, no key).
+5. Call `configure_logging()` only on a full run, after the `--estimate` branch has returned.
+6. Yes: if reading the body fails after `urlopen` returned status 200, `urllib_transport` returns `HttpResponse(200, headers, b"")`, so the charge stays. A timeout before any status still releases the reservation; that is accepted for Stage 1.
+7. Unreadable `usage`, which keeps the reservation:
+   - a count of `0` for non-empty input;
+   - a cost that is not finite, or above the `usage_counter.count` column's range. Name that bound as a constant from the column type (`int`, 2,147,483,647); it is a type bound, not a limit.
+8. Rely on `PAID_DAILY_CAP_USD`; no cooldown change. Add new point 7 below: the seed stops at the first failed document.
+9. Scrubbing:
+   - Collapse whitespace to one line.
+   - Scrub the active key (raw and URL-encoded), URL credentials, and every sent input text that appears verbatim (replace it with `[input]`).
+   - Then cut to `PROVIDER_ERROR_MAX_CHARS` characters, a new `ProviderSettings` key with default 200 (architecture section 9, added by the writer; add it to `.env.example` with a comment).
+10. Yes: `run_once` wraps the processing in `tenant_scope(tenant_id)`, and its WARNING carries `extra` with `tenant_id` and `document_id`.
+
+**7. (added) Seed stops at the first failure** (owner, 2026-12-09; D-027 point 10). After each `Ingestor.run_once`, if a seed document ended `failed`, `run_seed` stops processing and raises `SeedError`. The error names the document and says to rerun with `--retry-failed`; the remaining documents stay `pending`. Acceptance: `test_an_embedding_failure_shows_its_reason` now also checks one `failed` and six `pending`.
+
 ## Handoff (implementer)
 
 ## Review (reviewer)

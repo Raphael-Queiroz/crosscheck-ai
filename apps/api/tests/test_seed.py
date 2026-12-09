@@ -462,9 +462,16 @@ def test_an_embedding_failure_shows_its_reason(db, tree, caplog):
                 chunk_overlap=150,
                 fetch=Fetch(tree["served"]),
             )
+        statuses = rows(
+            db,
+            "SELECT d.status, count(*) FROM document d JOIN tenant t ON t.id = d.tenant_id "
+            "WHERE t.slug IN ('clinic', 'aviation') GROUP BY d.status ORDER BY d.status",
+        )
     finally:
         with psycopg.connect(db.admin) as connection:
             connection.execute("DELETE FROM tenant WHERE slug IN ('clinic', 'aviation')")
 
     logged = [record.getMessage() for record in caplog.records]
     assert any("HTTP 503" in line and "overloaded" in line for line in logged)
+    # The seed stops at the first document that fails; the others stay pending (owner).
+    assert statuses == [("failed", 1), ("pending", 6)]

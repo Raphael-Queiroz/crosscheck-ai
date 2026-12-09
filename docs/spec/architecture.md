@@ -174,6 +174,7 @@ Every limit is a key. The defaults below are development defaults; production va
 | `LLM_REQUEST_TIMEOUT_SECONDS` | 10 | Time limit of one provider request (D-021, D-022) |
 | `EMBED_DIM` | 768 | Vector size requested from the embedding model (D-016) |
 | `EMBED_BATCH_SIZE` | 50 | Texts per embedding request; the provider refuses more than 100 (D-016) |
+| `PROVIDER_ERROR_MAX_CHARS` | 200 | Longest provider error message kept in an exception or a log line (T-027a) |
 | `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_API_KEY`, `EMBED_PAID_API_KEY` | — | Section 7 |
 | `EMBED_PAID_PRICE_IN` | 0.15 | USD per million input tokens on the paid embedding key; counts toward the paid caps (D-021) |
 | `JUDGE_SLOTS` | — | Section 7 |
