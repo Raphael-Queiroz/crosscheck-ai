@@ -53,8 +53,8 @@ Done when: the first evaluation table (baseline) exists.
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | done | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | done | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | done | 1 |
-| T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | approved | 1 |
-| T-027 | Seed command | R-ING-06 | no | todo | 0 |
+| T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
+| T-027 | Seed command | R-ING-06 | no | approved | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
@@ -81,6 +81,10 @@ Open minors from the T-026 review (2026-12-09), for the next task that touches e
 For T-040 from the T-026 review (owner, 2026-12-09): a question holding a lone surrogate character passes validation and fails with `500` after the embedding call. T-040 rejects it with `422` before any provider call, as the NUL character is, and checks that a request that ends in an error still counts toward the visitor's limits.
 
 For M5 from T-026a (D-026 point 5): the production reverse proxy must drop the query string from its access log, since `?t=` on `/v1/documents/{id}/file` is a short-lived credential.
+
+Open minors from the T-026a review (2026-12-09): (1) no test checks that the expiry of a signed file link follows `VISITOR_TOKEN_TTL_HOURS`; the next task that touches `app/files.py` or link signing adds it (owner); (2) `read_file_token` accepts non-canonical forms of the tenant id (uppercase, braces, 32 hex digits) and leading zeros in the expiry when paired with a valid signature. It is no bypass, since the signature is computed over the canonical form; tighten it when that code is next touched.
+
+Open minors from the T-027 review (2026-12-09), for the next task that touches `app/seed.py`: (1) the clinic PDF builder reads Helvetica widths from the private module `pypdf._codecs.core_font_metrics`; copy the widths or pin one clinic PDF's SHA-256 in a test; (2) `fetch_file` has no download timeout (needs a configuration key; M5 at the latest); (3) a single word wider than the line would run past the right margin without an error (no current source has one). For T-033: the seed's `Ingestor.run_once` loop also processes other tenants' pending documents on the paid key (T-027 reviewer). Still to decide (owner, 2026-12-09): how the API in Docker reads the files the seed writes to `data/` on the host; the API mounts the `files-data` volume at `/data` today, so a seed run from the host is not visible to it.
 
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 
