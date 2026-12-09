@@ -56,6 +56,15 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 
 - Effect: clinic answer correct is understated by up to 4 items (3 if `cl-conv-05` stays without a `judge-gemini` verdict). The judge rule is to be settled before the aviation rerun, so both baselines use the same judge.
 
+**Reruns with the new judge rule (owner, 2026-12-09).** This replaces the aviation rerun plan above where they differ.
+- The judge rule changes first, in T-028a: each judge also receives the answer's verified citations, and a detail beyond the reference counts only if a citation supports it (option b, quotes only, not whole chunks).
+- Aviation runs on 2026-12-10, clinic on 2026-12-11, both with `EVAL_ITEM_INTERVAL_SECONDS=20` on the command line only. One tenant per day: both at 20 s would need about 200,000 Groq tokens, the whole daily quota.
+- Neither runs before T-028a is on `main` with CI green. If it is not, wait; never run with the old judge.
+- Paid cap: up to US$ 0.03 for aviation, up to US$ 0.02 for clinic.
+- Same stop rules: up to 5 items with an unavailable judge, record both readings and go on; more than 5, stop and report. No extra run without the owner's approval.
+- The 2026-12-09 results stay as a record only. The new runs are the baseline.
+- After the aviation run, report the numbers for the decisions that do not depend on the judge (evidence threshold, minimum quote length, third slot, accents) without waiting for clinic.
+
 ## Decisions (owner)
 
 Pending: they come after both results.
