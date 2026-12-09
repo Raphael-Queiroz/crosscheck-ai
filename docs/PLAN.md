@@ -61,6 +61,8 @@ Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole 
 
 Input from T-004 for T-021 (pending): only two free answer providers are left (`free-gemini`, `free-groq`) after `free-openrouter` was dropped (D-016). Smoke-test one of the OpenRouter replacement candidates listed in `docs/spec/provider-limits.md`, or another provider, with low reasoning, to add a third free slot. Use `spikes/provider_smoke.py`.
 
+Pending from the T-020 review (owner, 2026-12-09): `CHUNK_OVERLAP` close to `CHUNK_CHARS` makes a long token without spaces produce many near-identical chunks (hard cuts advance only `CHUNK_CHARS - CHUNK_OVERLAP`). Fix it where the configuration is validated (`Settings` in `apps/api/app/config.py`), with no new task.
+
 Pending (owner, 2026-12-09): investigate whether AGY ran commands outside its permissions in the T-013 review (see the M1 open risks). Not investigated yet.
 
 Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing and evaluations). Each paid run is logged here.
