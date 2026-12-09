@@ -30,7 +30,7 @@ Done when: the isolation tests fail if a policy is removed, and both golden sets
 | T-012 | Tenant resolution, visitor tokens, Turnstile | R-ABU-01, R-WID-03 | yes | done | 1 |
 | T-013 | Curation: aviation sources, manifest and golden set | R-EVL-01, R-ING-03 | no | todo | 0 |
 | T-014 | Curation: clinic documents and golden set | R-EVL-01 | no | todo | 0 |
-| T-015 | Golden-set verification script | R-EVL-02 | no | spec-ready | 0 |
+| T-015 | Golden-set verification script | R-EVL-02 | no | in-progress | 0 |
 
 Gap found in T-011: no task builds `GET /v1/documents/{id}/file`, so the API and file-URL checks of `R-TEN-03` and all of `R-TEN-04` have no owner yet. Owner to place them (suggestion: a task in M3 next to T-030, or inside T-033).
 

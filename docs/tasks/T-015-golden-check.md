@@ -1,6 +1,6 @@
 # T-015 — Golden-set verification script
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation)
 - **Milestone:** M1
 - **Critical:** no
 - **Implementer:** AGY
@@ -68,6 +68,8 @@ They fail now with `ModuleNotFoundError: No module named 'app.golden_check'`. Un
 - A minimum quote length or any other threshold.
 
 ## Spec check (implementer, before any code)
+
+No questions.
 
 ## Handoff (implementer)
 
