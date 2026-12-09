@@ -18,20 +18,18 @@ CHUNKS = [
 
 
 def gemini_answer(body):
-    """An embeddings answer as the Gemini OpenAI-compatible endpoint sends it: no `index`."""
-    return respond(
-        200,
-        {
-            "object": "list",
-            "data": [
-                {"object": "embedding", "embedding": [float(n + 1)] + [0.5] * (EMBED_DIM - 1)}
-                for n, _ in enumerate(body["input"])
-            ],
-        },
-    )
+    """An embeddings answer as the Gemini OpenAI-compatible endpoint sends it (live, 2026-12-09):
+    the first item has no `index` (proto3 omits the default 0), the others carry 1, 2, ..."""
+    data = []
+    for n, _ in enumerate(body["input"]):
+        item = {"object": "embedding", "embedding": [float(n + 1)] + [0.5] * (EMBED_DIM - 1)}
+        if n:
+            item["index"] = n
+        data.append(item)
+    return respond(200, {"object": "list", "data": data})
 
 
-# --- R-LLM-05: vectors follow the order sent when the answer has no `index` --------------------
+# --- R-LLM-05: a missing `index` counts as 0; vectors follow the indexes ---------------------
 
 
 def test_indexing_reads_an_answer_without_index_in_the_order_sent():

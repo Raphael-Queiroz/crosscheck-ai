@@ -1,12 +1,12 @@
 # T-027a — Embedding answers without `index`, charges after HTTP 200, failure reasons
 
-- **Status:** in-progress (implementation)
+- **Status:** changes-requested (spec corrected; implementer reworks point 1)
 - **Milestone:** M2
 - **Critical:** yes (touches the paid spending cap)
 - **Implementer:** AGY
 - **Reviewer:** Claude Code
 - **Branch:** `fix/T-027a-embedding-response`
-- **Rework rounds:** 0
+- **Rework rounds:** 0 (one spec correction after the live test; not counted as a rework round)
 
 ## Spec (writer)
 
@@ -28,10 +28,9 @@ This task fixes three things:
 
 **What to build.**
 
-1. **Reading the vectors (`_embed_call`).**
-   - If no item of `data` has `index`, take the vectors in the order received.
-   - If every item has `index`, sort by it. The existing test with a reversed answer keeps passing.
-   - Any other shape is a `ProviderError`: some items with `index` and some without, a duplicate `index`, or an `index` outside `0..len(texts)-1`.
+1. **Reading the vectors (`_embed_call`).** Changed after the live test (2026-12-09, review B1). The real Gemini answer has no `index` on its first item and `index` 1, 2, ... on the others: proto3 leaves out the default 0.
+   - A missing `index` counts as `0`. `"index": null`, a `bool` or a non-integer value is still a `ProviderError`.
+   - The indexes must form a permutation of `0..len(texts)-1`; vectors are placed by index. A duplicate (including two items without `index`) or an index out of range is a `ProviderError`.
    - The existing count and size checks stay.
 2. **Charges after HTTP 200.** A reservation goes back to the counter only when the provider did not answer 200: a transport error, 429, 5xx or any other non-200 status. After a 200, the call stays charged:
    - at the cost from `usage` when `usage` can be read;
@@ -182,3 +181,46 @@ None.
 - No acceptance test, `docs/spec/*`, or `docs/decisions.md` was modified, and no new dependency was added; changes are left unstaged on `fix/T-027a-embedding-response` for the orchestrator.
 
 ## Review (reviewer)
+
+**Verdict: `changes-requested`.** One blocker, against the **spec**, not against the implementation: AGY built point 1 as written. No blocker or major against AGY's code. Reviewed from `git diff main...HEAD -- apps .env.example AGENTS.md` at `9d13189`.
+
+**Checks run by the reviewer** (from `apps/api`, test Postgres, no network, no live test):
+- `uv run --env-file ../../.env.test pytest tests/test_embedding_charges.py tests/test_embedding_charges_db.py tests/test_providers.py tests/test_providers_unit.py tests/test_providers_db.py tests/test_ingest.py tests/test_seed.py tests/test_seed_db.py tests/test_seed_unit.py tests/test_transport_user_agent.py tests/test_env_example.py -q -p no:cacheprovider`:
+  ```
+  233 passed in 42.28s
+  ```
+- `uv run ruff check .` gives `All checks passed!`. `uv run ruff format --check .` gives `59 files already formatted`.
+- `tests/test_transport_user_agent.py`: all 3 tests pass outside AGY's sandbox. They are included in the 233 above. The 2 failures in the Handoff come from the sandbox proxy, as AGY said.
+
+**Requirements and spec points**
+
+| Item | Result | Evidence |
+|---|---|---|
+| `R-LLM-05`, point 1 (reading vectors) | **fail (spec)** | The orchestrator made a live run on the free key. The real 3-text answer has no `index` on item 0 and `index` 1 and 2 on the others, because proto3 omits the default 0. `providers.py:410-413` rejects that answer as `mixed index fields`, which is exactly what spec point 1, bullet 3, asks for. The writer's fake `gemini_answer` (`tests/test_embedding_charges.py:20-31`) omits `index` on every item, a shape the provider does not send. That is why the acceptance tests passed. See blocker B1. |
+| Point 1, strict types (answer 2) | pass | `providers.py:402-437`: `data` must be a list of dicts. A `null` index is rejected (`"index" in item`). A `bool` index is rejected. Duplicate and out-of-range indexes are rejected. Each embedding must be a list of finite `int` or `float` values, not `bool`, checked with `math.isfinite`, and `OverflowError` is caught. The count and size checks are kept. Tests: `test_providers_unit.py:425-531`. |
+| `R-LLM-03`, `R-ABU-05`, point 2, cap before the call | pass | The cap is checked before any HTTP call: `_attempt` at `providers.py:602` and `_paid_embed` at `providers.py:747`. |
+| Point 2, release only without an HTTP 200 | pass | Answers: a transport error, 429, 5xx or another non-200 calls `release()` (`providers.py:617-639`). Embeddings: `_Unavailable` (transport, 429, 5xx) and non-200 `_EmbedFailure` give the reservation back (`providers.py:761-772`). |
+| Point 2, charge stays after a 200 | pass | Answers: after a 200, the reservation is kept, or adjusted to `usage` when it can be read, before the check on `content` (`providers.py:658-675`). A failed call returns `(None, FAILURE)`, so `Generation.cost_usd` stays 0, as answer 3 asks. Embeddings: `settle()` (`providers.py:750-758`) runs on success and on every `status_200` failure. `usage` is read whenever the 200 body is a JSON object, even when `data` is unusable (`providers.py:812-817`). |
+| Point 2, mid-body read failure (answer 6) | pass | `urllib_transport` returns `HttpResponse(200, headers, b"")` when the read fails after status 200, and raises otherwise (`providers.py:141-147`). Tests: `test_providers_unit.py:386-420`. |
+| Point 2, zero or absurd usage (answer 7) | pass | `_token_counts` rejects a 0 input count for non-empty input and any count above int4 (`providers.py:322-336`). `_checked_micro` rejects non-finite costs, negative costs and costs above int4 (`providers.py:306-316`). Both keep the reservation. Tests: `test_providers_unit.py:599-650`. |
+| `PgUsageStore.adjust_paid` | pass | `providers.py:209-224` does bigint arithmetic, clamps the result to `GREATEST(.., 0)` and `LEAST(.., POSTGRES_INT_MAX)`, and casts it to `int`. The counter cannot go negative or overflow int4. The delta itself fits in bigint: `measured` is at most `POSTGRES_INT_MAX`, and `reserved` is at most `PAID_MAX_REQUEST_USD` (`_reserve`). DB test: `test_embedding_charges_db.py:57-86`. |
+| Point 3, error text | pass | Status and reason: `HTTP <status> (<error.message>)`, or the transport type alone (`providers.py:701-709`, `786-791`). Reasons for an unusable 200: `invalid JSON`, `no data`, `invalid response`, or the parse reason. Both error shapes are read (`_extract_error_message`, `providers.py:343-354`). A body that is not JSON gives only `HTTP <status>`. Scrubbing (`providers.py:385-399`), in this order: collapse to one line, strip URL userinfo, remove the key raw and URL-encoded in both cases (and `quote_plus`), remove the base-URL password, replace verbatim inputs with `[input]`, then cut to `provider_error_max_chars` (settings, `providers.py:92`). Every message is logged at WARNING on `app.providers` (`providers.py:726`, `744`, `765`, `773`), and so is the free-key fallback (`providers.py:722-723`). No request body and no URL is ever put into a message. Test: `test_providers_unit.py:727-766`. |
+| Point 4, Ingestor | pass | `ingest.py:187` wraps processing in `tenant_scope(tenant_id)`. `ingest.py:195-201` logs a WARNING with the document id, the tenant id, the error text and `extra`. The stored reason stays `embedding_failed` (`ingest.py:202`). DB test: `test_embedding_charges_db.py:89`. |
+| Point 5, `configure_logging` | pass | `seed.py:1165` calls it only after the `--estimate` branch has returned (`seed.py:1144-1163`). Test: `test_embedding_charges_db.py:363`. |
+| Point 7 (D-027 point 10), seed stops | pass | After every `run_once`, `seed.py:973-1005` checks the tracked seed documents. On the first `failed` one, it raises `SeedError` with its title, slug and reason, and tells the operator to rerun with `--retry-failed`. The remaining documents are never claimed and stay `pending`. A failed document of an unrelated tenant does not stop the seed (`test_embedding_charges_db.py:316`). Acceptance test `test_seed.py::test_an_embedding_failure_shows_its_reason` passes. |
+| Point 6, `AGENTS.md` section 8 | pass | The live-tests row names the embedding-order test on the free key (`R-LLM-05`, US$ 0). |
+| Sandbox rule (CLAUDE.md) | pass | I searched every added line, tests included, for `environ`, `getenv`, `.env`, `dotenv`, `socket`, `urlopen`, `urllib`, `http.client`, `requests`, `httpx` and `subprocess`. Results: AGY's tests replace `urlopen` with in-process fakes (`https://x.example`, never contacted). They pass `environ` as dicts holding fake keys. They only `delenv` the CLI variables (`test_embedding_charges_db.py:363-375`). `--estimate` fails at `_parse_price_in` before any download (`seed.py:1067`). No code in `app/` declares an `env_file`. The only real key read is `os.environ.get("EMBED_API_KEY")` in the writer's live test (`test_answer_live.py`, commit `bcc7eb8`), which is the intended test and runs only with `CROSSCHECK_LIVE_TESTS=1`. |
+| Limits, scope, dependencies, secrets | pass | The new limit, `PROVIDER_ERROR_MAX_CHARS`, is in `ProviderSettings`, `.env.example` and architecture section 9. `POSTGRES_INT_MAX` is a type bound, as answer 7 allows. Changes outside the task: none. Dependencies: none added (`pyproject.toml` and `uv.lock` are untouched). The only secrets are fake test keys. |
+
+**Findings**
+
+- **B1 — blocker (spec; for the writer, not an AGY rework round).** Point 1 does not match the real wire shape. The live answer to 3 texts is `[{no index}, {index: 1}, {index: 2}]`, and `_parse_embedding_data` rejects it as `mixed index fields` (`providers.py:410-413`). Every paid seed batch would still fail. The writer's planned rule is: a missing `index` counts as 0, and the indexes must form a permutation of `0..n-1`. These parts must change with it:
+  1. **Parser.** `providers.py:410-424` drops the "some, all or none" split. Each item's index becomes `item["index"]` when the key is present, otherwise 0. The existing type, range and duplicate checks stay, and so does the count check at `:426`. Together they prove a permutation. `"index": null` stays an error (answer 2), and the reason `mixed index fields` disappears.
+  2. **Spec point 1, bullet 1** ("no item has `index`: order received"). Under the new rule, a multi-item answer with no `index` at all becomes `duplicate index`. The writer must say whether that shape is an error (point 1 changes) or stays a special case. A one-text answer without `index` is valid either way.
+  3. **Acceptance fake.** `gemini_answer` (`tests/test_embedding_charges.py:20-31`) must send the real shape, with no `index` on item 0 and `index` on items 1 to n-1. Otherwise both point-1 acceptance tests fail, with batch size 2, under a strict permutation rule.
+  4. **AGY's unit cases.** At `test_providers_unit.py:433-437`, the `mixed-index` case (`index` 0 plus a missing one) is still rejected, but as `duplicate index`, so its id must be renamed. Positive cases must be added: `[missing, 1, 2]` and a shuffled one, `[2, missing, 1]`. The case with an index of 0 and two items without one must be rejected.
+- **m1 — minor.** Only exact copies of the sent inputs are replaced with `[input]` (`providers.py:393-398`). If the provider echoes only part of a question or chunk, or changes its spacing, that part reaches the exception and the log (D-025 point 6). This follows answer 9 as written. The writer may want to note it, or scrub the longest common fragment.
+- **m2 — minor.** `_failed_seed_documents` (`seed.py:973`) opens one connection per tenant after every `run_once`. That is harmless at seed size, but a single query would do.
+- **m3 — minor.** In `_attempt`, `has_input = bool(schema) or ...` (`providers.py:597`) is always true when a schema is sent, so the zero-input check always applies on the answer path. The behavior is correct, but the condition reads as if it could be false. The `_Unavailable` docstring (`providers.py:287-288`) does not say that the exception now carries the scrubbed detail text.
+
+**Not checked:** the live test (`test_answer_live.py`), which needs the real free key and is the orchestrator's job; the full suite, which the orchestrator's instructions excluded.
