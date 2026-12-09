@@ -46,7 +46,7 @@ Done when: the first evaluation table (baseline) exists.
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
 | T-020 | PDF text extraction and page-bound chunking | R-ING-01, R-ING-02 | no | done | 0 |
-| T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | todo | 0 |
+| T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | in-progress | 0 |
 | T-022 | Ingestion worker and document states | R-ING-03..05 | no | todo | 0 |
 | T-023 | Hybrid search | R-RET-01..03 | no | todo | 0 |
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | todo | 0 |

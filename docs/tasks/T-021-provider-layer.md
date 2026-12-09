@@ -1,6 +1,6 @@
 # T-021 — Provider layer: slots, rotation, cooldown, paid caps, embeddings
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation by Claude Code; AGY does only the section "Sub-step: third provider smoke script (AGY)")
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -80,6 +80,12 @@ The writer ran them before implementation: both files fail at collection with `M
 - Cleanup of old `usage_counter` rows (T-043).
 
 ## Spec check (implementer, before any code)
+
+No questions. The implementer is also the spec author on this critical task, so this check catches little; the independent read is AGY's review.
+
+## Sub-step: third provider smoke script (AGY)
+
+Do what the Spec section "Sub-step for AGY (third provider smoke script)" says, then write here: the lines you changed, and the tail of the two `ruff` commands.
 
 ## Handoff (implementer)
 
