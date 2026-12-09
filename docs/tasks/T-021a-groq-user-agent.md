@@ -1,6 +1,6 @@
 # T-021a — Provider requests carry the app's own User-Agent
 
-- **Status:** spec-ready
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -41,5 +41,25 @@
 No questions (the implementer wrote the spec).
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/providers.py` — constant `USER_AGENT = "crosscheck/0.1.0"` with a one-line reason; `urllib_transport` adds `User-Agent: USER_AGENT` to every request (answers and embeddings).
+- `apps/api/tests/test_transport_user_agent.py` — the acceptance tests (written before the fix; they failed with `ImportError: cannot import name 'USER_AGENT'`).
+
+**Verification output.** From `apps/api`, Postgres up:
+- `uv run --env-file ../../.env pytest -q`
+  ```
+  599 passed, 2 skipped, 1 warning in 17.84s
+  ```
+  (the 2 skipped are the T-024 live tests)
+- `uv run ruff check .` and `uv run ruff format --check .`
+  ```
+  All checks passed!
+  42 files already formatted
+  ```
+
+**Deviations from the spec.** None.
+
+**Notes.** The header is set after the caller's headers, so a caller cannot replace it; no caller passes one today. The live check on Groq runs after merge (orchestrator, free slots, US$ 0).
 
 ## Review (reviewer)

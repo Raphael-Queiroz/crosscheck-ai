@@ -28,6 +28,8 @@ RESERVED_REQUEST_KEYS = frozenset(
 CHARS_PER_TOKEN = 4
 MICRO_USD = 1_000_000
 SCHEMA_NAME = "crosscheck_answer"
+# Groq's Cloudflare refuses urllib's default "Python-urllib/x" with 403 (T-021a).
+USER_AGENT = "crosscheck/0.1.0"
 FREE_EMBED_WINDOW = timedelta(seconds=60)  # "the last 60 seconds", architecture section 7
 PAID_SCOPE = "paid_usd_micro"
 FREE_EMBED_SCOPE = "embed_free_texts"
@@ -127,7 +129,7 @@ def urllib_transport(url: str, headers: dict[str, str], body: dict, timeout: flo
         url,
         data=json.dumps(body).encode(),
         method="POST",
-        headers={**headers, "Content-Type": "application/json"},
+        headers={**headers, "Content-Type": "application/json", "User-Agent": USER_AGENT},
     )
     try:
         with urlopen(request, timeout=timeout) as response:
