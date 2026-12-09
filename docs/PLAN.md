@@ -55,7 +55,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | done | 1 |
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
-| T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | approved | 0 |
+| T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | todo | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
 
@@ -97,6 +97,7 @@ Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing 
 |---|---|---|---:|---:|
 | 2026-12-09 | T-027 | Paid seed, failed on all 8 documents (`KeyError: 'index'` after HTTP 200); first batch of each document billed, 47,597 tokens (estimate; the counter refunded it, fixed in T-027a) | 0.0071 | 0.0071 |
 | 2026-12-09 | T-027a | Two diagnostic embedding calls (1 sentence; first 14 chunks of `guia-do-paciente`) | 0.0004 | 0.0075 |
+| 2026-12-09 | T-027 | Paid seed with `--retry-failed`: 8 documents ready, 5,036 chunks (estimate US$ 0.1622; recorded by the counter) | 0.1623 | 0.1698 |
 
 ## M3 — Experience
 
