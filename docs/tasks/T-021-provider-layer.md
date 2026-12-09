@@ -1,12 +1,12 @@
 # T-021 — Provider layer: slots, rotation, cooldown, paid caps, embeddings
 
-- **Status:** ready-for-review
+- **Status:** changes-requested
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
 - **Reviewer:** AGY
 - **Branch:** `feat/T-021-provider-layer`
-- **Rework rounds:** 0
+- **Rework rounds:** 1
 - **Depends on:** T-010 (`usage_counter`, `tenant.llm_profile`)
 
 ## Spec (writer)
@@ -130,3 +130,80 @@ Third-provider smoke (orchestrator, `--max-paid 0`): `Paid-key requests sent: 0 
 
 
 ## Review (reviewer)
+
+Round 1, on commit `9f9924a` (spec and acceptance tests `7028604`..`ba685fa`, base `b27cd4d`).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| `R-LLM-01` | pass | One OpenAI-compatible interface (`apps/api/app/providers.py:308-485`) over `urllib.request` (`:125-145`) with no hard-coded provider URLs, models, or keys. `Slot` (`:41-58`) and `ProviderSettings` (`:70-98`) load slots from configuration and reject all 7 `RESERVED_REQUEST_KEYS` (`:24-26, 52-58`), empty slot lists, and duplicate names (`:61-67`). Keys are read from `environ` at call time (`:400, 493, 515`) and never logged, returned, or chained on `TransportError` (`:145`). All `R-LLM-01` acceptance and unit tests pass locally. |
+| `R-LLM-02` | fail | Free-slot turn rotation (`:384-388`), 429/5xx/`TransportError` cooldown, non-cooling fallback on 4xx/unusable 200 (`:453-464`), `max(until, current)` rest preservation (`:334-337`), and Groq/Google daily-quota rest parsing (`:283-303, 342-352`) pass all acceptance tests on instant fake clocks. Fails on Findings 2 and 3 (`major`): `_attempt` (`:397, 438, 445, 450`) anchors cooldown and daily-quota rest to pre-call `now` instead of post-call time (so a timeout or slow failure shortens or completely eliminates the `LLM_SLOT_COOLDOWN_SECONDS` cooldown — confirmed by Probe 2), and non-finite/huge `retry-after`/wait values (`:290-302, 349`) or non-dict `usage` (`:458, 466`) raise unhandled `OverflowError` / `AttributeError` instead of moving on (confirmed by Probes 3 and 5). |
+| `R-LLM-03` | fail | Pre-call worst-case cost estimation (`:418-422, 518-520`), per-request and daily cap checks (`:354-362`), UTC-day `PgUsageStore.reserve_paid` via atomic `INSERT … ON CONFLICT … WHERE` (`:179-193`), and post-call adjustment on valid usage pass all acceptance tests (DB concurrency/cap tests judged from implementer's PG 18 run + local SQL spy). Fails on Finding 1 (`blocker`), Finding 2 (`major`), and Finding 3 (`major`): `_paid_embed` (`:521-525`) leaks paid reservations when `_embed_call` raises `ProviderError` (HTTP 4xx, unreadable JSON, wrong vector size/count — Probe 1); pre-call `now` on a slow free-slot timeout leaves `_is_resting` false at `:389` so paid fallback is skipped (Probe 2); `bool` or negative token counts in `usage` (`:467, 553`) release the paid reservation down to `0` instead of keeping the reserved estimate (Probe 4); and an `OverflowError` at `:445` runs before `release()` at `:446`, leaking a paid slot's reservation. |
+| `R-LLM-04` | pass | `llm_pin_slot` (`:74, 88-98`) coerces blank strings to `None`, rejects names absent from `llm_slots`, restricts `generate()` to the pinned slot alone when `slots is None` (`:370, 381-382`) with no fallback, and still enforces both paid caps when a paid slot is pinned. All `R-LLM-04` acceptance and unit tests pass locally. |
+| `R-LLM-05` | fail | Single embedding model with explicit `dimensions: embed_dim` (`:537`), free key first for `embed_query` (`:489-503`) with immediate paid fallback on 429/5xx/`TransportError` or daily/60-second ceiling exhaustion (`PgUsageStore.reserve_free_embed`, `:205-233`, serialized via `pg_advisory_xact_lock`, exact 61-second floor over 1-second buckets), and paid-only batched `embed_documents` (`:505-512`) preserving `index` order and checking vector count and length (`:546-551`). All `R-LLM-05` acceptance tests pass locally (DB tests judged from implementer's PG 18 run + local SQL spy). Fails on Finding 1 (`blocker`) and Finding 3 (`major`): `_paid_embed` (`:521-525`) leaks paid reservations on every `ProviderError` from `_embed_call`, and `_embed_call` (`:552-553`) crashes with `AttributeError` on non-dict `usage` and accepts `bool`/negative `prompt_tokens`. |
+| `R-LLM-06` | pass | `slots_for_profile` (`:101-105`) returns `settings.llm_slots` when `llm_profile is None` and otherwise validates a non-empty unique-name `list[Slot]`; `generate(..., slots=...)` replaces global slots and ignores `llm_pin_slot` (`:369-370`); `tenant.llm_profile` is nullable `jsonb` (`apps/api/app/migrations/0001_initial.sql:16`, tested in `tests/test_providers_db.py:24-31`). Non-DB tests pass locally; schema test passed in implementer's PG 18 run. |
+| `R-ABU-08` (answer output limit) | pass | `max_tokens = slot.max_output_tokens or self.settings.answer_max_output_tokens` (`:405, 413`), defaulting to positive `answer_max_output_tokens` (600) unless overridden by positive `slot.max_output_tokens` (`:50`), and `reasoning_params` cannot override `max_tokens` or `max_completion_tokens` (`:24-26, 52-58`). Acceptance tests pass locally. |
+| `R-OPS-04` & `D-021` (`.env.example`, config separation) | pass | All 14 `ProviderSettings` keys plus `EMBED_API_KEY`, `EMBED_PAID_API_KEY`, and the 4 slot key variables of `provider-limits.md` (`GEMINI_FREE_API_KEY`, `GEMINI_PAID_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) appear in `.env.example:21-72` with comments and no values (`test_every_provider_setting_is_listed_in_env_example` and `test_every_setting_is_listed` pass locally). `ProviderSettings` is separate from `app.config.Settings` and verified locally to load cleanly alongside unrelated env vars (`DATABASE_URL`, `SESSION_SECRET`). No hard-coded limits in code. |
+| Owner pending items (per-slot reasoning/output, daily-quota rest, third free provider) | pass (subject to `R-LLM-02` findings above) | `Slot` supports per-slot `reasoning_params` and `max_output_tokens`; `spikes/provider_smoke.py:109-132` adds only `free-openrouter-muse` and `free-openrouter-particle` (ruff check & format clean); `docs/spec/provider-limits.md:23-35` records the `--max-paid 0` measurements and leaves adding `free-openrouter-muse` / recomputing `GLOBAL_LLM_CALLS_PER_DAY` to an owner gate, with nothing added to code. |
+
+**Diff hygiene.** Checked `git diff main...HEAD`, `git show --stat 7028604 9c8d421 602ba99 ba685fa 9f9924a`, and `git diff 602ba99..HEAD -- apps/api/tests/test_providers.py apps/api/tests/test_providers_db.py apps/api/tests/provider_fakes.py`: no acceptance test was modified, deleted, skipped, or weakened by the implementation commit `9f9924a`; no secrets in Git or `.env.example`; no new dependencies (`apps/api/pyproject.toml` only added `[tool.ruff.lint.isort] known-first-party = ["app"]` in writer commit `7028604`, and `uv.lock` is untouched); `docs/spec/architecture.md` and `docs/decisions.md` were edited only by the writer in `7028604` (`D-021`), and `docs/spec/provider-limits.md` was updated with the third-provider smoke results per Spec item 4; no hard-coded limits or provider names/URLs in `apps/api/app/providers.py`; no HTML rendering; `R-TEN-05` static checks in `tests/test_isolation.py` still pass.
+
+**Commands run by the reviewer.**
+```
+repo root> uv --directory apps/api run ruff check .
+All checks passed!
+
+repo root> uv --directory apps/api run ruff format --check .
+30 files already formatted
+
+repo root> uv --directory apps/api run ruff check ../../spikes/provider_smoke.py
+All checks passed!
+
+repo root> uv --directory apps/api run ruff format --check ../../spikes/provider_smoke.py
+1 file already formatted
+
+repo root> uv --directory apps/api run pytest tests/test_providers.py tests/test_providers_unit.py tests/test_env_example.py -v
+69 passed in 0.33s
+
+repo root> uv --directory apps/api run pytest tests/test_providers_db.py::test_every_provider_setting_is_listed_in_env_example -v
+1 passed in 0.19s
+
+repo root> uv --directory apps/api run pytest tests/test_isolation.py -k "settings or credential or migrate" -v
+5 passed, 44 deselected, 1 error in 0.37s
+(the 1 error is test_migrate_refuses_an_application_role_reached_through_pguser, which requires the db fixture)
+
+repo root> uv --directory apps/api run pytest -q
+281 passed, 1 warning, 88 errors in 2.92s
+(all 88 errors are db fixture setup failures: missing DATABASE_URL_ADMIN, APP_DB_PASSWORD, MAINTENANCE_DB_PASSWORD, EMBED_DIM; 281 + 88 = 369 total tests, matching the implementer's PG 18 run)
+
+# Direct reviewer probes against app.providers:
+Probe 1 (http_400): leaked_micro_usd=188
+Probe 1 (http_401): leaked_micro_usd=188
+Probe 1 (bad_json): leaked_micro_usd=188
+Probe 1 (wrong_dim): leaked_micro_usd=188
+Probe 2 (slow timeout): outcome=error, slot_a_resting=False, hosts=['a.example']
+Probe 3 (chat_usage_str): RAISED AttributeError: 'str' object has no attribute 'get'
+Probe 4 (bool usage): tokens_in=False (type=bool), cost=0.0, spent=0
+Probe 4 (neg usage): tokens_in=-500, cost=0.0, spent=0
+Probe 5 (retry-after=inf): RAISED OverflowError: cannot convert float infinity to integer
+Probe 5 (retry-after=1e20): RAISED OverflowError: Python int too large to convert to C int
+Probe 6 (slot_price_inf / cap_inf / cooldown_inf): ACCEPTED
+Probe 7 (free 500 + paid cap): outcome=error, hosts=['a.example']
+Env load with unrelated vars / PgUsageStore SQL spy (UTC conversion, advisory lock, 61s floor) / all 7 RESERVED_REQUEST_KEYS / _micro rounding: OK
+```
+
+**Checks not run directly by the reviewer (headless mode).** AGY cannot start Postgres or read `.env` in this sandbox. The 7 Postgres tests in `apps/api/tests/test_providers_db.py` (88 DB tests total; `369 passed in 7.95s` in the handoff) and the live `--max-paid 0` third-provider smoke run were judged from the implementer's handoff output, corroborated locally by the exact test count (`281 + 88 = 369`) and the `PgUsageStore` SQL spy probe; GitHub Actions CI job `API` provides the independent live-Postgres execution gate before merge.
+
+**Findings.**
+- `blocker` — `_paid_embed` leaks paid spending-cap reservations whenever `_embed_call` raises `ProviderError` (`apps/api/app/providers.py:521-525`). `_embed_call` (`:542-551`) raises `ProviderError` on every non-200 status other than 429/5xx (HTTP 400, 401, 403, 404), on unreadable JSON/missing keys, and on wrong vector count or dimension, but `_paid_embed` only catches `(_Unavailable, TransportError)`. Any `ProviderError` therefore skips `self.store.adjust_paid(-reserved, now)` and permanently deducts `reserved` from `PAID_DAILY_CAP_USD` for the UTC day (Probe 1: `leaked_micro_usd=188` on HTTP 400, HTTP 401, bad JSON, and wrong dim), violating the spec requirement ("released if the call failed", "Paid embedding cost counts toward the caps like paid answers", `R-LLM-03`/`R-LLM-05`/`D-021`) and inconsistent with `_attempt` (`:461-464`). `test_failed_paid_embedding_releases_its_reservation` (`apps/api/tests/test_providers_unit.py:213-222`) only tested HTTP 503 (`_Unavailable`), missing the `ProviderError` path. Rework: release the reservation in `_paid_embed` on `ProviderError` as well (re-raising `ProviderError`), and add unit tests covering HTTP 4xx and unreadable/wrong-size embedding failures.
+- `major` — Cooldown and daily-quota rest deadlines are computed from pre-call `now` instead of post-call time (`apps/api/app/providers.py:397, 438, 445, 450`). `_attempt` captures `now = self.now()` before `self.transport(...)`, then passes that same `now` to `_cooldown_end(now)` and `_rate_limit_end(response, now)` after the call fails or times out. A slow 504/429 or a timeout lasting `llm_request_timeout_seconds` shortens the cooldown by the call duration, and when `elapsed >= llm_slot_cooldown_seconds` the slot is not resting at all when `_attempt` returns (Probe 2: after a 60 s timeout with a 60 s cooldown, `_is_resting(slot_a, clock())` is `False`, so `generate()` skips paid fallback at `:389` and returns `error` without calling the paid slot, violating both `R-LLM-02` and `R-LLM-03`). Rework: keep pre-call `now` for `adjust_paid(..., now)` so reservation and release/adjustment stay on the same UTC day across midnight, and call `self.now()` after `self.transport(...)` for `_cooldown_end` and `_rate_limit_end`. Add a unit test whose fake transport advances the clock during a timeout/5xx and verifies both full cooldown duration and paid fallback.
+- `major` — Malformed provider `usage` payloads and extreme `retry-after`/wait values cause unhandled crashes (including a reservation leak) or corrupt paid billing (`apps/api/app/providers.py:290-302, 349, 445-446, 458, 466-474, 552-553`):
+  1. Non-dict `usage` (e.g., `"usage": "n/a"` or `"usage": [1]`) runs `.get("prompt_tokens")` outside `try` at `:466` and `:552`, raising an uncaught `AttributeError` and skipping `adjust_paid` on paid calls (Probe 3).
+  2. `bool` (`True`/`False`) and negative integers pass `isinstance(..., int)` at `:467` and `:553`, storing `bool`/negative token counts and releasing the entire paid reservation down to `0` instead of treating invalid usage as missing and keeping the reserved estimate (Probe 4).
+  3. Non-finite (`"inf"`) or huge (`"1e20"`) `retry-after`/wait values pass `_reported_wait_seconds` (`:290-302`) and raise an uncaught `OverflowError` in `now + timedelta(seconds=max(waits))` (`:349`), and because `_rate_limit_end` runs before `release()` at `:445-446`, this also leaks a paid slot's reservation (Probe 5).
+  Rework: check `isinstance(usage, dict)`, require `isinstance(v, int) and not isinstance(v, bool) and v >= 0` for reported token counts, guard wait values with `math.isfinite` and safe `timedelta`/datetime bounds (falling back to midnight UTC / cooldown), and release any paid reservation before or regardless of rest computation; add unit tests for each case.
+- `minor` — Float configuration fields on `Slot` and `ProviderSettings` (`apps/api/app/providers.py:47-48, 75-76, 78-79, 84`) do not set `allow_inf_nan=False`, so `float("inf")` passes validation (Probe 6) and would later fail with `OverflowError` in `_caps()` or `_cooldown_end()`.
+- `minor` — `ProviderLayer._resting_until` (`apps/api/app/providers.py:324, 330-337`) is keyed only by `slot.name`. Harmless in Stage 1 (`R-LLM-06`: "Stage 1 never sets it"), but if Stage 2 enables per-tenant profiles that reuse a slot name, resting one tenant's slot would rest another's.
+- `minor` — In `generate()` (`apps/api/app/providers.py:389-394`), if a free slot fails with 500/`TransportError` (`FAILURE`) and the fallback paid slot is then blocked by a paid cap (`LIMIT`), `generate()` returns `outcome="error"` (matching Spec line 44 literally) while the next identical request a second later returns `outcome="limit_reached"` (Probe 7). Noted in case the writer prefers a paid-cap block to report `limit_reached` under `R-LLM-03` on the first request as well.
+- `minor` — `urllib_transport` (`apps/api/app/providers.py:136-142`) does not close `HTTPError` (`with error:`) after reading the error body; also `TransportError` fallback from the free key to the paid key in `embed_query` has no dedicated unit test (only 429 and 503 are tested).
+
+**Verdict.** changes-requested
