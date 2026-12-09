@@ -107,6 +107,7 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/web` | `npm run lint` | Lint |
 | `apps/web` | `npm run typecheck` | Types |
 | `apps/web` | `npm run build` | Production build |
+| `apps/web` | `npm run test:e2e` | Browser tests with Playwright (T-030): starts `next dev` on port 3100 and a fake API on 3101; every `/v1` call is answered in the browser or by the fake API, US$ 0. Needs Chromium once: `npx playwright install chromium` |
 | repo root | `docker compose up --build` | Run the whole stack locally |
 
 When a task adds a command (seed, eval, browser test), it also adds a row here.
