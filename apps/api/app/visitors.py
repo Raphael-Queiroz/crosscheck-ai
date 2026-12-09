@@ -18,6 +18,9 @@ def issue_token(visitor_id: uuid.UUID, secret: str, issued_at: int) -> str:
 
 def verify_token(token: str, secret: str) -> uuid.UUID | None:
     """The visitor id of a well-formed token signed with `secret`, otherwise None."""
+    # compare_digest raises on non-ASCII str, and some non-ASCII digits pass isdigit().
+    if not token.isascii():
+        return None
     parts = token.split(".")
     if len(parts) != 4 or parts[0] != TOKEN_VERSION or not parts[2].isdigit():
         return None

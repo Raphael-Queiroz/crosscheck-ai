@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 from urllib.parse import urlencode
@@ -18,8 +19,9 @@ def verify_turnstile(secret: str, token: str, remote_ip: str | None) -> bool:
     try:
         with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             answer = json.loads(response.read())
-    except (OSError, ValueError):
-        # URLError and timeouts are OSError; unreadable JSON is ValueError. Never log the secret.
+    except (OSError, ValueError, http.client.HTTPException):
+        # Network errors and timeouts are OSError, bad JSON is ValueError, and a broken HTTP
+        # answer (IncompleteRead, BadStatusLine) is HTTPException. Never log the secret.
         logger.warning("Turnstile verification could not be completed")
         return False
     return isinstance(answer, dict) and answer.get("success") is True

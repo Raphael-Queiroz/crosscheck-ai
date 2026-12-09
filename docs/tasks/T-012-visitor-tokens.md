@@ -1,6 +1,6 @@
 # T-012 — Tenant resolution, visitor tokens, Turnstile
 
-- **Status:** changes-requested
+- **Status:** ready-for-review (round 2: review the rework commit against the round-1 findings, add a Round 2 block under Review)
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -87,6 +87,26 @@ These two calls reached Cloudflare's real siteverify endpoint with its public te
 - `require_visitor` and `tenant_connection` each open a connection: two per tenant-scoped request. Fine at demo traffic; a pool would be a new dependency.
 - `hash_ip` gets `request.client.host`, which is the proxy's address once `web` forwards to `api`; T-040 must choose the trusted forwarded header before per-IP limits mean anything.
 - Reviewer, please look first at: `verify_token` (every malformed shape returns `None`; constant-time comparison), the dependency order (token before key, so key existence does not leak without a token), and fail-closed `verify_turnstile`.
+
+**Rework round 1 (implementer).** Answers each round-1 finding; no existing test was changed. The 8 new tests that cover a defect failed before the fix.
+- `major` non-ASCII token → `verify_token` returns `None` for any non-ASCII token before parsing (`visitors.py`); `test_non_ascii_tokens_are_rejected_without_raising[…]` (non-ASCII signature, `²` and `٣` as `issued_at`, non-ASCII id), `test_a_non_ascii_authorization_header_is_a_401`.
+- `major` broken HTTP answer → `verify_turnstile` also catches `http.client.HTTPException`; `test_turnstile_fails_closed_on_a_broken_http_answer[IncompleteRead, BadStatusLine]`.
+- `major` blank secrets → `Settings` refuses empty or whitespace-only `session_secret` and `turnstile_secret`; `test_blank_secrets_are_refused[…]`.
+- `major` stored IP hash → `test_the_stored_ip_hash_is_the_keyed_hash_not_the_ip` reads `visitor.ip_hash` from Postgres.
+- `major` untested branches → `test_turnstile_sends_remoteip_only_when_given`, `test_turnstile_requires_success_to_be_literally_true[[] , true, null, {}, 1, "true"]`, `test_turnstile_fails_closed_on_an_unreadable_answer`, `test_assistant_config_of_an_active_sandbox_has_empty_lists`.
+- `minor` → `assistant_config` answers 404 when the row is gone and treats JSON `null` lists as empty; the Bearer scheme is case-insensitive (`test_the_bearer_scheme_is_case_insensitive`); every `psycopg.connect` in `main.py` passes `connect_timeout=CONNECT_TIMEOUT_SECONDS`.
+
+Database run for the reviewer (throwaway `pgvector/pgvector:0.8.7-pg18`, the T-010 keys):
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 16 files already formatted
+apps/api> uv run pytest -q             -> 142 passed in 6.18s
+before the fixes, tests/test_visitors.py -> 8 failed, 46 passed:
+  test_non_ascii_tokens_are_rejected_without_raising[<lambda>0]
+  test_the_bearer_scheme_is_case_insensitive
+  test_blank_secrets_are_refused[-session_secret], [-turnstile_secret], [   -session_secret], [   -turnstile_secret]
+  test_turnstile_fails_closed_on_a_broken_http_answer[error0], [error1]
+```
 
 ## Review (reviewer)
 

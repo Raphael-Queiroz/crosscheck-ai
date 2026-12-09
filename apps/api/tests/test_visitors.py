@@ -1,5 +1,6 @@
 """Acceptance tests for T-012: visitor tokens, Turnstile and tenant resolution."""
 
+import http.client
 import io
 import json
 import uuid
@@ -294,3 +295,128 @@ def test_an_unknown_or_expired_key_is_not_found(client, challenge, tenants, whic
     response = client.get(f"/v1/assistants/{key}", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 404
+
+
+# --- Rework round 1 (AGY review findings) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "make_bad",
+    [
+        lambda t: tamper(t, 3, "é" * 64),
+        lambda t: tamper(t, 2, "²"),
+        lambda t: tamper(t, 2, "٣"),
+        lambda t: tamper(t, 1, "ü" + t.split(".")[1][1:]),
+    ],
+)
+def test_non_ascii_tokens_are_rejected_without_raising(make_bad):
+    token = issue_token(uuid.uuid4(), SECRET, issued_at=1_765_000_000)
+
+    assert verify_token(make_bad(token), SECRET) is None
+
+
+def test_a_non_ascii_authorization_header_is_a_401(client, tenants):
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}",
+        headers={"Authorization": b"Bearer v1.x.1.\xe9"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_the_bearer_scheme_is_case_insensitive(client, challenge, tenants):
+    token = new_token(client)
+
+    response = client.get(
+        f"/v1/assistants/{tenants['showcase']}", headers={"Authorization": f"bearer {token}"}
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("field", ["session_secret", "turnstile_secret"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_secrets_are_refused(field, value):
+    values = {"database_url": "postgresql://x/y", "session_secret": "s", "turnstile_secret": "t"}
+    values[field] = value
+
+    with pytest.raises(ValueError):
+        Settings(**values)
+
+
+def test_the_stored_ip_hash_is_the_keyed_hash_not_the_ip(client, challenge, db):
+    token = new_token(client)
+    visitor_id = verify_token(token, SECRET)
+
+    with psycopg.connect(db.admin) as connection:
+        stored = connection.execute(
+            "SELECT ip_hash FROM visitor WHERE id = %s", (visitor_id,)
+        ).fetchone()[0]
+
+    # TestClient reports its client address as "testclient".
+    assert stored == hash_ip("testclient", SECRET, datetime.now(UTC).date())
+    assert "testclient" not in stored
+
+
+def test_turnstile_sends_remoteip_only_when_given(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(turnstile, "urlopen", fake_urlopen({"success": True}, seen))
+
+    turnstile.verify_turnstile("s", "t", "203.0.113.7")
+    assert "remoteip=203.0.113.7" in seen["data"]
+
+    turnstile.verify_turnstile("s", "t", None)
+    assert "remoteip" not in seen["data"]
+
+
+@pytest.mark.parametrize("body", [[], True, None, {}, {"success": 1}, {"success": "true"}])
+def test_turnstile_requires_success_to_be_literally_true(monkeypatch, body):
+    monkeypatch.setattr(turnstile, "urlopen", fake_urlopen(body, {}))
+
+    assert turnstile.verify_turnstile("s", "t", None) is False
+
+
+def test_turnstile_fails_closed_on_an_unreadable_answer(monkeypatch):
+    monkeypatch.setattr(turnstile, "urlopen", lambda request, timeout: FakeResponse(b"\xff<html>"))
+
+    assert turnstile.verify_turnstile("s", "t", None) is False
+
+
+@pytest.mark.parametrize(
+    "error", [http.client.IncompleteRead(b"{"), http.client.BadStatusLine("HTTP/9")]
+)
+def test_turnstile_fails_closed_on_a_broken_http_answer(monkeypatch, error):
+    def broken(request, timeout):
+        raise error
+
+    monkeypatch.setattr(turnstile, "urlopen", broken)
+
+    assert turnstile.verify_turnstile("s", "t", None) is False
+
+
+def test_assistant_config_of_an_active_sandbox_has_empty_lists(client, challenge, db):
+    sandbox = uuid.uuid4()
+    with psycopg.connect(db.admin) as connection:
+        connection.execute(
+            """
+            INSERT INTO tenant (id, slug, name, kind, default_locale, public_key, expires_at)
+            VALUES (%s, %s, 'Trial', 'sandbox', 'en', %s, now() + interval '1 hour')
+            """,
+            (sandbox, f"s-{sandbox}", f"pk_{sandbox.hex}"),
+        )
+    try:
+        token = new_token(client)
+        response = client.get(
+            f"/v1/assistants/pk_{sandbox.hex}", headers={"Authorization": f"Bearer {token}"}
+        )
+    finally:
+        with psycopg.connect(db.admin) as connection:
+            connection.execute("DELETE FROM tenant WHERE id = %s", (sandbox,))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "name": "Trial",
+        "locale": "en",
+        "suggested_questions": [],
+        "notices": [],
+    }
