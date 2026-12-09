@@ -47,7 +47,7 @@ Done when: the first evaluation table (baseline) exists.
 |---|---|---|---|---|---|
 | T-020 | PDF text extraction and page-bound chunking | R-ING-01, R-ING-02 | no | done | 0 |
 | T-021 | Provider layer: slots, rotation, cooldown, paid caps, embeddings | R-LLM-01..06 | yes | done | 1 |
-| T-022 | Ingestion worker and document states | R-ING-03..05 | no | todo | 0 |
+| T-022 | Ingestion worker and document states | R-ING-03..05 | no | approved | 0 |
 | T-023 | Hybrid search | R-RET-01..03 | no | todo | 0 |
 | T-024 | Answer generation contract and prompt | R-ANS-01, R-ANS-05, R-ANS-08, R-LNG-01 | no | todo | 0 |
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | todo | 0 |
@@ -60,6 +60,8 @@ Done when: the first evaluation table (baseline) exists.
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
 
 Owner decision (2026-12-09) after T-021: `free-openrouter-muse` is not added now (small test, +50 calls per day, no third model before the baseline). The decision comes back in T-029 with the baseline numbers. `LLM_SLOTS` stays `free-gemini`, `free-groq`, `paid-gemini`; `GLOBAL_LLM_CALLS_PER_DAY` stays 410. Values set (D-022): `LLM_SLOT_COOLDOWN_SECONDS` = 60, `LLM_REQUEST_TIMEOUT_SECONDS` = 10, `EMBED_PAID_PRICE_IN` = 0.15; written to the local `.env` by the orchestrator. The API container does not receive the provider keys yet (`docker-compose.yml` lists its variables one by one); the first task that calls the provider layer inside the API adds them.
+
+For T-026 from the T-022 review (minor): the worker loop must catch an exception from `Ingestor.run_once` (a failure while marking a document `failed` leaves it `processing` until the next start), and the `ready`/`failed` updates assume a single worker (they do not check that the status is still `processing`).
 
 Input from T-004 for T-021 (done in T-021): only two free answer providers are left (`free-gemini`, `free-groq`) after `free-openrouter` was dropped (D-016). Smoke-test one of the OpenRouter replacement candidates listed in `docs/spec/provider-limits.md`, or another provider, with low reasoning, to add a third free slot. Use `spikes/provider_smoke.py`.
 
