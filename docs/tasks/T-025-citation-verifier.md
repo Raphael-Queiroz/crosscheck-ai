@@ -1,6 +1,6 @@
 # T-025 — Citation verifier and outcomes
 
-- **Status:** spec-ready
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -59,6 +59,32 @@ No configuration key: the only number is the "three" written in `R-ANS-06`. Noth
 
 ## Spec check (implementer, before any code)
 
+No questions (the implementer wrote the spec and D-024).
+
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/verify.py` — `Verified`, `RELATED_MAX = 3`, `find_quote` (walks the chunk once, building the normalized text with the source index of each output character, so a `casefold` expansion or a collapsed whitespace run maps back to the original characters), `verify` and `refuse_no_evidence` as D-024 says.
+- `apps/api/tests/test_verify.py` — the acceptance tests (written first; they failed with `ModuleNotFoundError: No module named 'app.verify'`).
+- `apps/api/tests/test_verify_unit.py` — implementer tests: 3,000 random chunks over an alphabet with Unicode spaces, `ß`/`ẞ`, `İ`, final sigma and a ligature, checking that every span is a substring of the chunk that contains the normalized quote, and that `find_quote` finds a quote exactly when `normalize(quote) in normalize(chunk)`; first occurrence; the last chunk number sent; `revision` `None`; an `ok` result without an answer.
+
+**Verification output.** From `apps/api`, Postgres up:
+- `uv run --env-file ../../.env pytest -q`
+  ```
+  634 passed, 2 skipped, 1 warning in 18.11s
+  ```
+  (the 2 skipped are the T-024 live tests)
+- `uv run ruff check .` and `uv run ruff format --check .`
+  ```
+  All checks passed!
+  45 files already formatted
+  ```
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- Look first at `find_quote` (`verify.py`): its index map must agree with `text.normalize`; `test_verify_unit.py` checks both directions on random text.
+- Risk for T-029, not fixed here (no new rule outside D-024): a very short quote such as "the" verifies against almost any chunk, so a statement can pass with a citation that does not support it. A minimum quote length would be a new rule (owner decision).
+- `language` of a refusal by the model keeps the model's code, so the interface can write the refusal in the question's language; T-026 chooses the language when it is `None`.
 
 ## Review (reviewer)
