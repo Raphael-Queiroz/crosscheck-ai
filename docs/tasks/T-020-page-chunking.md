@@ -1,6 +1,6 @@
 # T-020 — PDF text extraction and page-bound chunking
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -54,6 +54,8 @@ No new dependency. No database code: storing chunks is T-022.
 - `test_chunks_respect_the_size_limit`, `test_consecutive_chunks_of_a_page_overlap`, `test_no_word_of_a_page_is_lost_or_cut`, `test_short_page_gives_one_stripped_chunk`, `test_text_without_spaces_is_cut_at_the_limit_and_terminates`, `test_invalid_size_or_overlap_is_refused` — size, overlap and termination (architecture section 8).
 - `test_chunk_settings_default_to_architecture_values`, `test_invalid_chunk_settings_are_refused` — configuration (architecture section 9).
 
+Answer to spec check 1: the writer moved the `app.chunking` import into the first-party block of `test_chunking.py`; `ruff check` passes with the module present.
+
 The writer ran them before handing over: collection fails with `ModuleNotFoundError: No module named 'app.chunking'`, the expected reason.
 
 **Verification.** From `apps/api`:
@@ -68,6 +70,12 @@ The writer ran them before handing over: collection fails with `ModuleNotFoundEr
 - Changing `extract_pages` or `normalize`, or the golden sets.
 
 ## Spec check (implementer, before any code)
+
+1. **Import order in `apps/api/tests/test_chunking.py:3-9` (`ruff` `I001` once `app/chunking.py` exists).** Line 4 puts `from app.chunking import Chunk, NoTextError, chunk_document, chunk_pages` inside the third-party import block (between `import pytest` and `from pydantic import ValidationError`) instead of the first-party `app.*` block on lines 7–9. `ruff check` passes right now only because `apps/api/app/chunking.py` does not exist yet; as soon as `app/chunking.py` is created, Ruff will treat `app.chunking` as first-party and `uv run ruff check .` will fail with `I001` on `tests/test_chunking.py`. Since `AGENTS.md` section 4 forbids editing acceptance tests, please move line 4 above `from app.config import Settings` before implementation (matching `tests/test_golden_check.py:5-7`), or confirm whether the implementer may fix that import line.
+
+No other questions.
+
+Answered in the Spec section by the writer (Acceptance tests, answer to spec check 1). Spec check closed.
 
 ## Handoff (implementer)
 

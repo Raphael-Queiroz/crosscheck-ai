@@ -1,9 +1,9 @@
 """Acceptance tests for T-020: page-bound extraction and chunks (R-ING-01, R-ING-02)."""
 
 import pytest
-from app.chunking import Chunk, NoTextError, chunk_document, chunk_pages
 from pydantic import ValidationError
 
+from app.chunking import Chunk, NoTextError, chunk_document, chunk_pages
 from app.config import Settings
 from app.pdf import extract_pages
 from app.text import normalize
