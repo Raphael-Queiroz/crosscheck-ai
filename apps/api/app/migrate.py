@@ -6,9 +6,11 @@ from urllib.parse import unquote, urlsplit
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 EMBED_DIM_PLACEHOLDER = "{{EMBED_DIM}}"
+APPLICATION_ROLES = ("app", "owner", "maintenance")
 REQUIRED_ENV_KEYS = (
     "DATABASE_URL_ADMIN",
     "APP_DB_PASSWORD",
@@ -94,6 +96,10 @@ def migrate(
         raise ValueError("app_password must not be empty")
     if not maintenance_password:
         raise ValueError("maintenance_password must not be empty")
+    # Running as one of these roles would demote the admin or leave app a superuser.
+    admin_user = conninfo_to_dict(admin_url).get("user")
+    if admin_user in APPLICATION_ROLES:
+        raise ValueError(f"admin_url must not log in as the application role {admin_user!r}")
 
     migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"), key=lambda path: path.name)
 

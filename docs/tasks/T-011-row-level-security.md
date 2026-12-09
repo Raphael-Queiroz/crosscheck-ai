@@ -1,6 +1,6 @@
 # T-011 — Row-level security and isolation tests
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
@@ -65,5 +65,45 @@ Confirmed failing for the right reason before hand-off: collection stops with `M
 No questions. The implementer is also the spec author on this critical task, so this check catches little; the independent read is AGY's review.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/migrations/0002_row_level_security.sql` — `current_tenant_id()`; `ENABLE` and `FORCE` RLS on the five tenant tables; one `tenant_isolation` policy per table (`USING` and `WITH CHECK`); `owner_resolves_keys` (`FOR SELECT TO owner`) on `tenant`; `resolve_tenant(key)` as `SECURITY DEFINER` with a fixed `search_path`, execute granted to `app` only.
+- `apps/api/app/tenancy.py` — `set_tenant(connection, tenant_id)`: UUID check, refuses autocommit, `set_config('app.tenant_id', $1, true)` with a bound parameter.
+- `apps/api/app/migrate.py` — `APPLICATION_ROLES` and the guard that refuses an admin URL logging in as `app`, `owner` or `maintenance`, before connecting.
+
+**Verification output.** Throwaway `pgvector/pgvector:0.8.7-pg18` on port 55432, the four T-010 keys set.
+```
+apps/api> uv run ruff check .          -> All checks passed!
+apps/api> uv run ruff format --check . -> 13 files already formatted
+apps/api> uv run pytest -q             -> 83 passed in 4.22s
+```
+`R-TEN-06` drill (`uv run pytest tests/test_isolation.py -q`; the `db` fixture rebuilds the test database from the migration files each run, so the drill edits the migration and restores it):
+```
+== policy on document removed
+FAILED tests/test_isolation.py::test_tenant_a_sees_only_its_own_rows[document]
+FAILED tests/test_isolation.py::test_insert_in_the_current_tenant_is_allowed[document]
+FAILED tests/test_isolation.py::test_a_row_cannot_be_moved_to_another_tenant
+FAILED tests/test_isolation.py::test_sandbox_sees_neither_another_sandbox_nor_a_showcase[document]
+FAILED tests/test_isolation.py::test_tenant_context_ends_with_the_transaction
+FAILED tests/test_isolation.py::test_row_level_security_is_enabled_and_forced_on_every_tenant_table
+6 failed, 39 passed in 3.57s
+== RLS not enabled on chunk
+FAILED tests/test_isolation.py::test_no_tenant_context_sees_no_rows[chunk]
+FAILED tests/test_isolation.py::test_tenant_a_sees_only_its_own_rows[chunk]
+FAILED tests/test_isolation.py::test_insert_with_another_tenants_id_is_rejected[chunk]
+FAILED tests/test_isolation.py::test_update_and_delete_cannot_reach_another_tenant[chunk]
+FAILED tests/test_isolation.py::test_sandbox_sees_neither_another_sandbox_nor_a_showcase[chunk]
+FAILED tests/test_isolation.py::test_row_level_security_is_enabled_and_forced_on_every_tenant_table
+6 failed, 39 passed in 3.52s
+== restored
+45 passed in 3.42s
+```
+
+**Deviations from the spec.** None.
+
+**Notes.**
+- With a policy removed, `FORCE` plus no policy means "deny all", so the drill fails by hiding rows rather than leaking them; the catalog test catches it either way. Removing only `FORCE` changes nothing for `app` (it does not own the tables) and is caught by the catalog test alone.
+- A policy weakened to `USING (true)` would be caught by the behavior tests (`…_sees_only_its_own_rows`), not by the catalog test.
+- Reviewer, please look first at: the `owner_resolves_keys` policy (does it widen anything for `app`?), `resolve_tenant` (definer rights, `search_path`, expired sandboxes), and `set_tenant` (no string formatting into SQL).
 
 ## Review (reviewer)
