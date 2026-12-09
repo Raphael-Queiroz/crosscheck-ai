@@ -1,6 +1,6 @@
 # T-021a — Provider requests carry the app's own User-Agent
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** Claude Code
