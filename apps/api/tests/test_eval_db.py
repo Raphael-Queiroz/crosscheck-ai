@@ -262,7 +262,7 @@ def test_five_item_run_writes_json_and_markdown_through_the_real_pipeline(db, te
         assert layer.judge_citations[(item_id, "judge-groq")] == expected
         assert layer.judge_citations[(item_id, "judge-gemini")] == expected
     assert len(layer.judge_citations[("e2", "judge-groq")]) == 1
-    assert "a quote that is in no chunk" not in json.dumps(layer.judge_citations)
+    assert "a quote that is in no chunk" not in json.dumps(list(layer.judge_citations.values()))
     assert {"title": TITLE, "page": 4, "quote": "make an entry in the maintenance"} in (
         layer.judge_citations[("e1", "judge-groq")]
     )
