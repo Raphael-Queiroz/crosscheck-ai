@@ -1,6 +1,6 @@
 # T-024 — Answer generation contract and prompt
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
