@@ -1,6 +1,6 @@
 # T-012 — Tenant resolution, visitor tokens, Turnstile
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M1
 - **Critical:** yes
 - **Implementer:** Claude Code
