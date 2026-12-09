@@ -1,6 +1,6 @@
 # T-023 — Hybrid search
 
-- **Status:** in-progress (implementation, restarted after the D-023 correction: build it from the current Spec and fill the Handoff)
+- **Status:** in-progress (implementation, restarted after the D-023 correction: first re-read the corrected Spec; if it raises a question, add it under Spec check and stop without code; otherwise build it and fill the Handoff)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
