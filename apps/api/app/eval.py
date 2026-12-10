@@ -363,8 +363,13 @@ def render_markdown(meta: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
     if meta.get("limit") is not None:
         items_text = f"{items_text} (limit {meta['limit']})"
 
+    incomplete = meta.get("complete") is False
+    title = f"# Evaluation — {meta['tenant']} ({meta['date']})"
+    if incomplete:
+        title += " — incomplete"
+
     lines = [
-        f"# Evaluation — {meta['tenant']} ({meta['date']})",
+        title,
         "",
         f"- **Date:** {meta['date']}",
         f"- **Answer models:** {models_text}",
@@ -374,6 +379,11 @@ def render_markdown(meta: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
     ]
     if "item_interval_seconds" in meta and meta["item_interval_seconds"] is not None:
         lines.append(f"- **Item interval:** {meta['item_interval_seconds']:g} s")
+    if incomplete:
+        lines.append(
+            f"- **Incomplete run:** {meta['items']} of {meta['items_planned']} items finished; "
+            f"stopped by {meta['error']}."
+        )
     lines.extend(
         [
             "",
@@ -539,6 +549,24 @@ def _load_golden(golden_path: Path) -> tuple[str, list[dict[str, Any]]]:
     return version, items
 
 
+def _write_report(
+    out_dir: Path | str,
+    stem: str,
+    meta: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    items: Sequence[Mapping[str, Any]],
+) -> tuple[Path, Path]:
+    report = {"meta": meta, "summary": summary, "items": items}
+    json_bytes = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    md_bytes = render_markdown(meta, summary).encode("utf-8")
+    target_dir = Path(out_dir)
+    json_path = target_dir / f"{stem}.json"
+    md_path = target_dir / f"{stem}.md"
+    _write_bytes_atomic(json_path, json_bytes)
+    _write_bytes_atomic(md_path, md_bytes)
+    return json_path, md_path
+
+
 def run_eval(
     golden_path: Path | str,
     *,
@@ -565,125 +593,149 @@ def run_eval(
     answer_models: set[str] = set()
     scored_rows: list[dict[str, Any]] = []
     report_items: list[dict[str, Any]] = []
+    tenant_id: Any = None
 
-    with psycopg.connect(
-        settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
-    ) as connection:
-        resolved = connection.execute("SELECT resolve_tenant(%s)", (public_key,)).fetchone()
-        tenant_id = resolved[0] if resolved else None
-        if tenant_id is None:
-            raise EvalError(f"Tenant not found in database for public_key '{public_key}'")
-        set_tenant(connection, tenant_id)
-        with tenant_scope(tenant_id):
-            row = connection.execute(
-                "SELECT llm_profile FROM tenant WHERE id = %s", (tenant_id,)
-            ).fetchone()
-            if row is None:
-                raise EvalError(f"Tenant row not visible for public_key '{public_key}'")
-            llm_profile = row[0]
+    def _base_meta(*, complete: bool) -> dict[str, Any]:
+        return {
+            "tenant": tenant,
+            "date": today.isoformat(),
+            "answer_models": sorted(answer_models),
+            "embedding_model": providers.settings.embed_model,
+            "golden_version": golden_version,
+            "items": len(report_items),
+            "limit": limit,
+            "item_interval_seconds": eval_settings.eval_item_interval_seconds,
+            "complete": complete,
+        }
 
-            for index, golden_item in enumerate(golden_items):
-                if index > 0:
-                    sleep(eval_settings.eval_item_interval_seconds)
+    try:
+        with psycopg.connect(
+            settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            resolved = connection.execute("SELECT resolve_tenant(%s)", (public_key,)).fetchone()
+            tenant_id = resolved[0] if resolved else None
+            if tenant_id is None:
+                raise EvalError(f"Tenant not found in database for public_key '{public_key}'")
+            set_tenant(connection, tenant_id)
+            with tenant_scope(tenant_id):
+                row = connection.execute(
+                    "SELECT llm_profile FROM tenant WHERE id = %s", (tenant_id,)
+                ).fetchone()
+                if row is None:
+                    raise EvalError(f"Tenant row not visible for public_key '{public_key}'")
+                llm_profile = row[0]
 
-                started = time.monotonic()
-                pipeline_result = answer_question(
-                    connection,
-                    tenant_id,
-                    llm_profile,
-                    golden_item["question"],
-                    settings,
-                    providers,
-                )
-                answer_latency_ms = round((time.monotonic() - started) * 1000)
+                for index, golden_item in enumerate(golden_items):
+                    if index > 0:
+                        sleep(eval_settings.eval_item_interval_seconds)
 
-                verified = pipeline_result.verified
-                statements = [statement["text"] for statement in verified.statements]
-                tokens_in, tokens_out, cost_usd, provider_slot, model = summarize_usage(
-                    pipeline_result.embed_cost, pipeline_result.generations
-                )
-                last_named = next(
-                    (g for g in reversed(pipeline_result.generations) if g.slot and g.model),
-                    None,
-                )
-                if last_named is not None:
-                    answer_models.add(f"{last_named.slot} ({last_named.model})")
-
-                if golden_item["answerable"] and verified.outcome in ANSWERED_OUTCOMES:
-                    verdicts, judge_reasons, judge_usage = _run_judges(
-                        golden_item,
-                        statements,
-                        verified.sources,
+                    started = time.monotonic()
+                    pipeline_result = answer_question(
+                        connection,
+                        tenant_id,
+                        llm_profile,
+                        golden_item["question"],
+                        settings,
                         providers,
-                        eval_settings.judge_slots,
                     )
-                else:
-                    verdicts, judge_reasons, judge_usage = {}, {}, {}
+                    answer_latency_ms = round((time.monotonic() - started) * 1000)
 
-                item_result: dict[str, Any] = {
-                    "outcome": verified.outcome,
-                    "language": verified.language,
-                    "sources": verified.sources,
-                    "dropped_citations": verified.dropped_citations,
-                    "verdicts": verdicts,
-                    "statements": statements,
-                    "best_similarity": pipeline_result.best_similarity,
-                    "retrieved": [
-                        {
-                            "title": hit.title,
-                            "page": hit.page,
-                            "similarity": hit.similarity,
-                            "score": hit.score,
-                        }
-                        for hit in pipeline_result.hits
-                    ],
-                    "judge_reasons": judge_reasons,
-                    "usage": {
-                        "answer": {
-                            "tokens_in": tokens_in,
-                            "tokens_out": tokens_out,
-                            "cost_usd": float(cost_usd),
-                            "slot": provider_slot,
-                            "model": model,
-                            "latency_ms": answer_latency_ms,
+                    verified = pipeline_result.verified
+                    statements = [statement["text"] for statement in verified.statements]
+                    tokens_in, tokens_out, cost_usd, provider_slot, model = summarize_usage(
+                        pipeline_result.embed_cost, pipeline_result.generations
+                    )
+                    last_named = next(
+                        (g for g in reversed(pipeline_result.generations) if g.slot and g.model),
+                        None,
+                    )
+
+                    if golden_item["answerable"] and verified.outcome in ANSWERED_OUTCOMES:
+                        verdicts, judge_reasons, judge_usage = _run_judges(
+                            golden_item,
+                            statements,
+                            verified.sources,
+                            providers,
+                            eval_settings.judge_slots,
+                        )
+                    else:
+                        verdicts, judge_reasons, judge_usage = {}, {}, {}
+
+                    item_result: dict[str, Any] = {
+                        "outcome": verified.outcome,
+                        "language": verified.language,
+                        "sources": verified.sources,
+                        "dropped_citations": verified.dropped_citations,
+                        "verdicts": verdicts,
+                        "statements": statements,
+                        "best_similarity": pipeline_result.best_similarity,
+                        "retrieved": [
+                            {
+                                "title": hit.title,
+                                "page": hit.page,
+                                "similarity": hit.similarity,
+                                "score": hit.score,
+                            }
+                            for hit in pipeline_result.hits
+                        ],
+                        "judge_reasons": judge_reasons,
+                        "usage": {
+                            "answer": {
+                                "tokens_in": tokens_in,
+                                "tokens_out": tokens_out,
+                                "cost_usd": float(cost_usd),
+                                "slot": provider_slot,
+                                "model": model,
+                                "latency_ms": answer_latency_ms,
+                            },
+                            "judges": judge_usage,
                         },
-                        "judges": judge_usage,
-                    },
-                }
+                    }
 
-                scored = score_item(golden_item, item_result, titles)
-                scored_rows.append(scored)
-                report_items.append({**golden_item, "result": item_result, **scored})
+                    scored = score_item(golden_item, item_result, titles)
+                    report_item = {**golden_item, "result": item_result, **scored}
+                    scored_rows.append(scored)
+                    report_items.append(report_item)
+                    if last_named is not None:
+                        answer_models.add(f"{last_named.slot} ({last_named.model})")
 
-                logger.info(
-                    "eval item=%s outcome=%s answer_correct=%s",
-                    golden_item["id"],
-                    verified.outcome,
-                    scored["answer_correct"],
-                )
+                    logger.info(
+                        "eval item=%s outcome=%s answer_correct=%s",
+                        golden_item["id"],
+                        verified.outcome,
+                        scored["answer_correct"],
+                    )
+    except BaseException as exc:
+        if report_items:
+            with tenant_scope(tenant_id):
+                try:
+                    partial_meta = {
+                        **_base_meta(complete=False),
+                        "items_planned": len(golden_items),
+                        "error": type(exc).__name__,
+                    }
+                    partial_summary = summarize(scored_rows, eval_settings.eval_short_quote_chars)
+                    partial_json_path, _ = _write_report(
+                        out_dir,
+                        f"{today.isoformat()}-{tenant}-partial",
+                        partial_meta,
+                        partial_summary,
+                        report_items,
+                    )
+                except Exception as write_exc:
+                    logger.warning("eval partial write failed: %s", type(write_exc).__name__)
+                else:
+                    logger.warning(
+                        "eval incomplete: %d of %d items finished; partial result written to %s",
+                        len(report_items),
+                        len(golden_items),
+                        partial_json_path,
+                    )
+        raise
 
-    meta: dict[str, Any] = {
-        "tenant": tenant,
-        "date": today.isoformat(),
-        "answer_models": sorted(answer_models),
-        "embedding_model": providers.settings.embed_model,
-        "golden_version": golden_version,
-        "items": len(golden_items),
-        "limit": limit,
-        "item_interval_seconds": eval_settings.eval_item_interval_seconds,
-    }
+    meta = _base_meta(complete=True)
     summary = summarize(scored_rows, eval_settings.eval_short_quote_chars)
-    report = {"meta": meta, "summary": summary, "items": report_items}
-
-    target_dir = Path(out_dir)
-    stem = f"{today.isoformat()}-{tenant}"
-    json_path = target_dir / f"{stem}.json"
-    md_path = target_dir / f"{stem}.md"
-    _write_bytes_atomic(
-        json_path, (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    )
-    _write_bytes_atomic(md_path, render_markdown(meta, summary).encode("utf-8"))
-    return json_path, md_path
+    return _write_report(out_dir, f"{today.isoformat()}-{tenant}", meta, summary, report_items)
 
 
 # --- CLI (`python -m app.eval run <tenant> [--limit N]`) ------------------------------------
