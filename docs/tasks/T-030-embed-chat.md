@@ -1,6 +1,6 @@
 # T-030 — Embed page and chat interface
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -267,3 +267,5 @@ tests\test_env_example.py .                                              [100%]
 - **minor** `app/embed/[key]/page.tsx`: with `cacheComponents` the shell is streamed before the env check runs, so a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary rather than a 5xx status. The key name is logged and the panel does not render, which meets the intent of spec item 2. The Handoff reports this.
 
 **Verdict.** `approved`. Every requirement passes and no blocker or major was found. The merge waits for the owner's decision on the two transitive licenses.
+
+**Owner, 2026-12-09.** The two transitive licenses are accepted as build-only dependencies (D-031, which also covers the licenses already on `main`). The three minors are listed under M3 in `docs/PLAN.md`.
