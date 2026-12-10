@@ -1,4 +1,4 @@
-"""AI provider layer: answer slots and embeddings (architecture section 7, D-016, D-017, D-021)."""
+"""AI provider layer: answer slots and embeddings (architecture 7, D-016, D-017, D-021, D-034)."""
 
 import http.client
 import json
@@ -285,7 +285,11 @@ class EmbedResult:
 
 
 class _Unavailable(Exception):
-    """HTTP 429, 5xx or no answer: worth trying elsewhere."""
+    """HTTP 429/5xx (releases a paid reservation) or no answer (keeps it, D-034)."""
+
+    def __init__(self, detail: str, *, no_answer: bool = False):
+        super().__init__(detail)
+        self.no_answer = no_answer
 
 
 class _EmbedFailure(Exception):
@@ -610,8 +614,8 @@ class ProviderLayer:
                 self.settings.llm_request_timeout_seconds,
             )
         except TransportError as error:
+            # No HTTP answer: keep any paid reservation so spend cannot pass the cap (D-034).
             logger.warning("slot %s: no answer (%s)", slot.name, error)
-            release()
             self._rest(slot, self._cooldown_end(self.now()))
             return None, FAILURE
         latency_ms = round((time.monotonic() - started) * 1000)
@@ -754,7 +758,7 @@ class ProviderLayer:
         try:
             vectors, tokens = self._embed_call(key, texts)
         except _Unavailable as error:
-            if reserved:
+            if reserved and not error.no_answer:
                 self.store.adjust_paid(-reserved, now)
             message = f"embedding request failed: {error}"
             logger.warning("%s", message)
@@ -783,7 +787,7 @@ class ProviderLayer:
                 self._scrub_embed_reason(str(error) or type(error).__name__, key=key, inputs=texts)
                 or type(error).__name__
             )
-            raise _Unavailable(detail) from error
+            raise _Unavailable(detail, no_answer=True) from error
         if response.status != 200:
             detail = self._format_embed_http_error(response, key=key, inputs=texts)
             if response.status == 429 or response.status >= 500:

@@ -800,7 +800,7 @@ def test_non_json_embedding_error_body_reports_only_http_status(caplog):
     ("error", "expected"),
     [(TransportError("TimeoutError"), "TimeoutError"), (TransportError(""), "TransportError")],
 )
-def test_embedding_transport_error_names_type_and_releases_reservation(error, expected, caplog):
+def test_embedding_transport_error_names_type_and_keeps_reservation(error, expected, caplog):
     store, clock = MemoryUsageStore(), Clock()
 
     def boom(*_):
@@ -814,7 +814,8 @@ def test_embedding_transport_error_names_type_and_releases_reservation(error, ex
     ):
         providers_.embed_documents(["chunk text"])
 
-    assert store.paid_spent_micro_usd(clock()) == 0
+    # T-021b (D-034): no HTTP answer, so the reservation is kept.
+    assert store.paid_spent_micro_usd(clock()) > 0
     for text in (str(failure.value), caplog.text):
         assert expected in text
 
