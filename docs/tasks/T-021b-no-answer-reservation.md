@@ -1,6 +1,6 @@
 # T-021b — A paid call with no answer keeps its reservation (audit A3)
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
