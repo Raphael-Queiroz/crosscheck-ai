@@ -1,6 +1,6 @@
 # T-028b — A failed evaluation run keeps its finished items (audit A4)
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -66,7 +66,7 @@ Writer's check before handover (2026-12-10): on `main`'s code the 5 new-behavior
 
 ## Spec check (implementer, before any code)
 
-Questions and contradictions, or `No questions`.
+No questions.
 
 ## Handoff (implementer)
 
