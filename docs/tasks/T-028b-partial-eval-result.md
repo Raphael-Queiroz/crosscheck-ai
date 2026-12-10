@@ -1,6 +1,6 @@
 # T-028b — A failed evaluation run keeps its finished items (audit A4)
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
