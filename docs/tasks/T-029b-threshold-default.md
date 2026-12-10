@@ -1,6 +1,6 @@
 # T-029b — Evidence threshold defaults to 0.60 (audit A1)
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -137,13 +137,35 @@ None.
 
 ## Review (reviewer)
 
+Reviewed from `git diff main...HEAD` (3 commits, `2c3b9cf`, `c28c4d1`, `205d337`), new session, 2026-12-10.
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-RET-03` | pass / fail | file:line or command output |
+| `R-RET-03` | pass | `apps/api/app/config.py:48-49`: default 0.60 when unset; `config.py:57-59`: empty or whitespace gives the field default, not `None`; `pipeline.py:108` keeps the check unless the value is `None`. `test_default_settings_refuse_below_0_60_without_a_model_call` and `test_blank_env_refuses_below_0_60_without_a_model_call` pass (off-topic question gives `refused_no_evidence`, no answer-model call). |
+| D-033: `-1` turns the check off | pass | `config.py:62-66` (`mode="after"`, so every form that parses to -1 gives `None`); `test_minus_one_in_env_turns_the_threshold_off`, `test_minus_one_as_argument_turns_the_threshold_off`, `test_minus_one_sends_a_low_similarity_question_to_the_model` pass. |
+| D-033: other values, invalid input | pass | Field keeps `ge=-1.0, le=1.0, allow_inf_nan=False`; booleans still rejected (`config.py:55-56`). `test_other_threshold_values_in_range_are_kept`, `test_invalid_threshold_env_is_rejected` and the extra tests for `"true"`/`"null"` pass. |
+| D-033: compose and `.env.example` | pass | `docker-compose.yml:60` is `${RETRIEVAL_MIN_SIMILARITY:-0.60}`; `.env.example:36-37` only the comment changed, key still without a value. |
+| `AGENTS.md` section 4: no magic number | pass | `grep "0\.6" apps/api/app/*.py` finds only `config.py:49` (the field default); the validator reads `cls.model_fields[...].default`. |
 
-**Commands run by the reviewer.** With the tail of the output.
+**Commands run by the reviewer.** From `apps/api`:
+
+- `uv run --env-file ../../.env.test pytest tests/test_threshold_default_unit.py tests/test_threshold_default_extra_unit.py tests/test_messages_unit.py tests/test_messages_extra_unit.py`
+  ```
+  tests\test_threshold_default_unit.py ........................            [ 22%]
+  tests\test_threshold_default_extra_unit.py ...........                   [ 33%]
+  tests\test_messages_unit.py ..................................           [ 65%]
+  tests\test_messages_extra_unit.py .....................................  [100%]
+  ======================= 106 passed, 1 warning in 0.65s ========================
+  ```
+  The warning is a third-party `DeprecationWarning` in `fastapi/telemetry` (`opentelemetry._logs`), not from this task.
+- `uv run ruff check .`: `All checks passed!`; `uv run ruff format --check .`: `73 files already formatted`.
+- `git diff 2c3b9cf 205d337 -- tests/test_threshold_default_unit.py tests/test_messages_unit.py tests/test_messages_extra_unit.py`: empty. The implementer did not touch the acceptance tests.
+- Full suite not rerun (CLAUDE.md, Reviewing): the Handoff shows `1015 passed, 3 skipped`; CI is the independent check.
+
+**What the diff should not contain.** No new dependency (no lockfile or `pyproject.toml` change), no secret, no live or paid call. The added code reads no environment file and opens no network connection; the only file read in the new tests is `docker-compose.yml` in the writer's acceptance test. `pipeline.py`, `accent_check.py`, `eval.py`, `search.py` and `docker-compose.prod.yml` are unchanged.
 
 **Findings.**
-- `blocker` / `major` / `minor` — description, file:line
+- `minor` — Unrelated change: commit `205d337` set T-029 to `ready-for-review` in `docs/PLAN.md:62`, while `docs/tasks/T-029-baseline.md:3` says `in-progress` (its evaluation reruns are still pending). Restored to `in-progress` with this review's status update.
+- `minor` — The extra test `test_none_argument_turns_threshold_off_regardless_of_env` documents that a Python `None` argument still means "off" even with a value in the environment. This is what the spec asks (existing tests rely on it); noted only because it is a second way to turn the check off, in code, besides `-1`.
 
-**Verdict.** approved | changes-requested
+**Verdict.** approved
