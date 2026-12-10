@@ -574,12 +574,14 @@ def run_eval(
         if tenant_id is None:
             raise EvalError(f"Tenant not found in database for public_key '{public_key}'")
         set_tenant(connection, tenant_id)
-        row = connection.execute("SELECT llm_profile FROM tenant").fetchone()
-        if row is None:
-            raise EvalError(f"Tenant row not visible for public_key '{public_key}'")
-        llm_profile = row[0]
-
         with tenant_scope(tenant_id):
+            row = connection.execute(
+                "SELECT llm_profile FROM tenant WHERE id = %s", (tenant_id,)
+            ).fetchone()
+            if row is None:
+                raise EvalError(f"Tenant row not visible for public_key '{public_key}'")
+            llm_profile = row[0]
+
             for index, golden_item in enumerate(golden_items):
                 if index > 0:
                     sleep(eval_settings.eval_item_interval_seconds)

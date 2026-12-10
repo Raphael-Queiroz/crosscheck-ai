@@ -54,6 +54,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-025 | Citation verifier and outcomes | R-ANS-02..04, R-ANS-06, R-LNG-02 | yes | done | 0 |
 | T-026 | Messages route, logging and usage | R-ANS-07, R-ABU-09, R-OPS-02 | no | done | 1 |
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
+| T-026b | Tenant reads name the resolved tenant id (audit A2) | R-TEN-01, R-TEN-02, R-TEN-03 (API) | yes | done | 0 |
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | done | 0 |
@@ -84,6 +85,8 @@ For T-033 from T-026 (owner, 2026-12-09, D-025 point 7): (1) start `ingest.run_w
 Open minors from the T-026 review (2026-12-09), for the next task that touches each area: uvicorn's own access and error lines are not JSON yet (`R-OPS-02`); on a threshold refusal `message.retrieved` stores the hits found although D-025 point 5 says "each chunk sent" (T-028 may want them; settle it there).
 
 For T-040 from the T-026 review (owner, 2026-12-09): a question holding a lone surrogate character passes validation and fails with `500` after the embedding call. T-040 rejects it with `422` before any provider call, as the NUL character is, and checks that a request that ends in an error still counts toward the visitor's limits.
+
+For T-040 from the T-026b spec check (2026-12-10): a NUL character in the public key of the path (`/v1/assistants/pk_%00x`) makes `resolve_tenant` raise `DataError` (`500` instead of `404`); `eval run` raises `DataError` instead of `EvalError`. Answer `404` before the database call.
 
 For M5 from T-026a (D-026 point 5): the production reverse proxy must drop the query string from its access log, since `?t=` on `/v1/documents/{id}/file` is a short-lived credential.
 
