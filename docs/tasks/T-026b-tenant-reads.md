@@ -1,6 +1,6 @@
 # T-026b — Tenant reads name the resolved tenant id
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
@@ -148,13 +148,30 @@ None.
 
 ## Review (reviewer)
 
+Reviewed on 2026-12-10 in a new session, from `git diff origin/main...HEAD` (local `main` is behind `origin/main`; the diff against `origin/main` holds only this task's six files).
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-TEN-01` | pass / fail | file:line or command output |
+| `R-TEN-01` | pass | `apps/api/app/main.py:219-232` (`assistant_config`) and `apps/api/app/main.py:248-254` (`create_message`) read `tenant` with `WHERE id = %s` bound to the id from `tenant_connection`; `apps/api/app/eval.py:577-583` does the same in `run_eval`. `test_assistant_config_answers_with_the_tenant_of_the_key`, `test_eval_run_uses_the_llm_profile_of_the_key_tenant` pass under `db.admin`. |
+| `R-TEN-02` | pass | `create_message` takes `tenant_id` from `resolve_tenant` (`main.py:246`), never from the row; every later query and insert binds it (`main.py:262-319`). `test_messages_route_stores_and_answers_under_the_tenant_of_the_key` and `test_messages_under_bypass_rls_isolates_chunks_profiles_signed_urls_and_conversations` pass. |
+| `R-TEN-03` (API) | pass | `document_file` adds `AND document.tenant_id = %s` (`main.py:394-397`), tenant join and `expires_at` check kept. `test_file_link_signed_for_one_tenant_does_not_reach_a_document_of_another` and `test_document_file_under_bypass_rls_rejects_cross_tenant_row_even_in_same_folder` pass with no warning logged. |
+| Spec points 4-7 | pass | `404` / `EvalError` paths unchanged (`main.py:226-227`, `main.py:253-254`, `eval.py:581-582`); RLS-only comments removed; `tenant_scope` entered before each tenant read and kept out of the dependency; `resolve_tenant` called once per request (`main.py:198`); check order unchanged (`test_messages_db.py::test_auth_and_key_and_question_validation_order` passes). No configuration key, migration or dependency added. |
 
-**Commands run by the reviewer.** With the tail of the output.
+**Commands run by the reviewer.** From `apps/api`:
+
+- `uv run --env-file ../../.env.test pytest tests/test_tenant_reads_db.py tests/test_tenant_reads_extra_db.py tests/test_messages_db.py -q`
+  ```
+  19 passed, 1 warning in 7.17s
+  ```
+- `uv run ruff check .` — `All checks passed!`
+- `uv run ruff format --check .` — `71 files already formatted`
+- `git diff b1741a3 HEAD -- apps/api/tests/test_tenant_reads_db.py` — empty: the acceptance tests were not changed by the implementation commit.
+
+Full suite not rerun: the Handoff shows `980 passed, 3 skipped`; CI is the independent check.
+
+**What the diff should not contain.** No unrelated changes, secrets, new dependencies or hard-coded limits. The new tests open no network connection and read no environment file (`grep` for `environ`, `getenv`, `.env`, `socket`, `httpx`, `requests`, `urlopen`, `subprocess`, `open(`: only `urllib.parse` for URL parsing).
 
 **Findings.**
-- `blocker` / `major` / `minor` — description, file:line
+- `minor` — the implementer test imports the private context variable `_tenant_id` from `app.logs` to check that `tenant_scope` is left clean (`apps/api/tests/test_tenant_reads_extra_db.py:19`, `:236`). Acceptable in a test; a public accessor would be cleaner if `app/logs.py` is touched again.
 
-**Verdict.** approved | changes-requested
+**Verdict.** approved
