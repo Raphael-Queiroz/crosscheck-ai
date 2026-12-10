@@ -1,6 +1,6 @@
 # T-028b — A failed evaluation run keeps its finished items (audit A4)
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -137,11 +137,34 @@ None.
 
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-EVL-03` | | |
-| `R-EVL-07` | | |
+| `R-EVL-03` | pass | `apps/api/app/eval.py:612-735`: `except BaseException` around the connection and item loop; with at least one finished item it writes `<date>-<tenant>-partial.json` and `.md` through `_write_report` (`:552-567`, `_write_bytes_atomic`), then a bare `raise` re-raises the original exception; with none it re-raises and writes nothing. Write failure logs the type name only (`:726`). The complete stem is written only after the `try` (`:736-738`), so a failed run never touches it. Tests: `test_failed_run_writes_finished_items_to_the_partial_file`, `test_partial_file_never_overwrites_a_complete_result_of_the_same_date`, `test_interrupt_during_the_item_interval_keeps_the_finished_items`, `test_failure_before_any_item_finishes_writes_nothing`, `test_a_failed_partial_write_does_not_hide_the_original_error`. |
+| `R-EVL-07` | pass | `_base_meta` (`:598-609`) gives the partial and complete reports the same header keys; the partial adds `items_planned` (`len(golden_items)` after `limit`, `:591`) and `error` = `type(exc).__name__` (`:715`), never the message. `render_markdown` (`:366-386`) adds ` — incomplete` to the title and the `Incomplete run` line after `Items` / `Item interval` only when `complete is False`; `True` or missing renders today's output. Tests: `test_render_markdown_marks_an_incomplete_run`, `test_complete_run_is_marked_complete_and_writes_no_partial_file`, `test_render_markdown_incomplete_line_placement_and_limit`. |
 
-**Commands run by the reviewer.** With the tail of the output.
+Complete-run behavior: the item loop is moved inside the `try` unchanged except that `answer_models.add` now runs after `score_item` (so a failed item does not leak its slot into a partial report); on a complete run the set is the same. `meta.items` is now `len(report_items)`, equal to `len(golden_items)` on a complete run; the only other change to the complete report is `complete: true` (spec item 5). The pre-existing eval tests pass unchanged.
+
+Acceptance tests: `git diff 81914c6 HEAD -- apps/api/tests/` shows only the new `test_eval_partial_extra_db.py`; `test_eval_partial.py` and the older eval tests are unchanged.
+
+What the diff should not contain: no change outside the task (`AGENTS.md` section 8 row per spec item 10, `docs/PLAN.md` row, task file); no dependency, lockfile or `eval/results/` change; no hard-coded limit; no exception message in the partial files or the warning (asserted in the tests, the CLI test included with a fake key inside the message). Tests read no environment file and open no network connection: providers go through `StubTransport` / the scripted layer, `REPO_ROOT` is patched to `tmp_path` in the CLI test, and every connection uses `db.admin` or `db.app` (the `crosscheck_test` database the `db` fixture recreates). `pg_terminate_backend` targets only the backend PID the test itself recorded.
+
+**Commands run by the reviewer.** From `apps/api`:
+
+```
+uv run --env-file ../../.env.test pytest tests/test_eval_partial.py tests/test_eval_partial_extra_db.py -q
+17 passed, 1 warning in 2.76s
+
+uv run --env-file ../../.env.test pytest -k eval -q
+88 passed, 978 deselected, 1 warning in 6.00s
+
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+78 files already formatted
+```
+
+Full suite not rerun; the Handoff shows `1063 passed, 3 skipped` (the 3 skipped are the live tests). CI is the independent check.
 
 **Findings.**
+- minor — `apps/api/tests/test_eval_partial_extra_db.py:576`: the CLI test's cleanup deletes every `paid_usd_micro` row in `usage_counter`, not only what the test created. It runs only on the `crosscheck_test` database and follows the existing pattern (`tests/test_eval_runner_db.py:554`, `:646`, `:782`; `tests/test_accent_check_db.py:814`), so it cannot touch a real counter. A narrower cleanup could go with the next change to these tests.
+- minor — `apps/api/app/eval.py:718-726`: if the JSON partial is written and the Markdown write then fails, a lone partial JSON stays on disk while the log says the partial write failed. The spec does not ask for both-or-neither, and the original error still propagates.
 
-**Verdict.**
+**Verdict.** approved
