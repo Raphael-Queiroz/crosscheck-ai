@@ -70,7 +70,7 @@ Stop and wait for the owner before any of these:
 - Closing a milestone. Write the milestone summary in `docs/PLAN.md` first.
 - Any change to `docs/spec/requirements.md`, to a limit or a spending cap.
 - Anything involving secrets, API keys, paid providers, DNS, the VPS, or the deploy job in CI.
-- Adding a dependency whose license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL.
+- Adding a dependency whose license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL, when it is a direct dependency or reaches the runtime image; a transitive build-only dependency under MPL-2.0, BlueOak-1.0.0, CC0 or CC-BY needs no gate but is listed in a decision.
 - Deleting data, rewriting Git history, or force-pushing.
 - Every merge to `main` once the deploy secrets exist in the repository, because a merge then deploys to production.
 - A task that is `blocked`.
