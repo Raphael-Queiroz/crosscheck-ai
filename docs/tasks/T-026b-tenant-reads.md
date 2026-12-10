@@ -1,6 +1,6 @@
 # T-026b — Tenant reads name the resolved tenant id
 
-- **Status:** in-progress (spec check closed; next: implementation)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
@@ -93,13 +93,58 @@ Two small clarifications before implementation:
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/main.py`:
+  - Added frozen dataclass `TenantContext(connection, tenant_id)` and updated `tenant_connection` / `TenantConnection` to yield `TenantContext` so `resolve_tenant` runs once per request on one connection, keeping the exact check order (visitor token, then public key, then question validation).
+  - Updated `assistant_config` to read `SELECT name, default_locale, modules FROM tenant WHERE id = %s` bound to `tenant.tenant_id` inside `with tenant_scope(tenant.tenant_id):`, removing the RLS-only comment.
+  - Updated `create_message` to enter `with tenant_scope(tenant_id):` before reading `SELECT default_locale, llm_profile FROM tenant WHERE id = %s` bound to `tenant.tenant_id` (using the resolved `tenant_id` directly), removing the RLS-only comment.
+  - Updated `document_file` to add `AND document.tenant_id = %s` bound to `(document_id, tenant_id)` on the `document JOIN tenant` query, keeping the tenant join and `expires_at` check and removing the RLS-only comment.
+- `apps/api/app/eval.py`:
+  - Updated `run_eval` to enter `with tenant_scope(tenant_id):` before reading `SELECT llm_profile FROM tenant WHERE id = %s` bound to `(tenant_id,)`.
+- `apps/api/tests/test_tenant_reads_extra_db.py` (new, real test Postgres via `db` fixture, no fake database or psycopg patching):
+  - `test_messages_under_bypass_rls_isolates_chunks_profiles_signed_urls_and_conversations`: two tenants with distinct chunks, distinct `llm_profile`s, and PDFs under `db.admin`; verifies each key retrieves only its own chunks, passes its own `llm_profile` slots (`[FREE_GROQ]` vs `None`), signs source and refusal `related` URLs with its own `tenant_id` (opening each tenant's PDF), rejects the other tenant's `conversation_id` with `404` in both directions before any provider call, logs `question handled` under each key's `tenant_id`, and leaves `tenant_scope` clean after exit.
+  - `test_expired_sandbox_is_refused_across_routes_and_eval_under_bypass_rls`: with an active showcase tenant present as the first row, verifies an expired sandbox gets `404` on `assistant_config`, `create_message` (no provider calls), and `document_file` (both its own document and the active tenant's document, with no warning), and raises `EvalError("Tenant not found ...")` in `run_eval`.
+  - `test_document_file_under_bypass_rls_rejects_cross_tenant_row_even_in_same_folder`: verifies `AND document.tenant_id = %s` blocks a token signed for tenant A targeting tenant B's ready document with `404` and no warning even when `file_path` lies under tenant A's folder.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  71 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_tenant_reads_db.py` (exit 0):
+  ```
+  tests\test_tenant_reads_db.py ....                                       [100%]
+  ======================== 4 passed, 1 warning in 2.00s =========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_tenant_reads_db.py tests/test_tenant_reads_extra_db.py` (exit 0):
+  ```
+  tests\test_tenant_reads_db.py ....                                       [ 57%]
+  tests\test_tenant_reads_extra_db.py ...                                  [100%]
+  ======================== 7 passed, 1 warning in 2.77s =========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_tenant_reads_db.py ....                                       [ 89%]
+  tests\test_tenant_reads_extra_db.py ...                                  [ 89%]
+  tests\test_transport_user_agent.py ...                                   [ 89%]
+  tests\test_verify.py ..............................                      [ 92%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ============ 980 passed, 3 skipped, 1 warning in 76.09s (0:01:16) =============
+  ```
 
-**Deviations from the spec.** Or `None`.
+**Deviations from the spec.**
+None.
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+**Notes.**
+- Acceptance tests (`apps/api/tests/test_tenant_reads_db.py`), `docs/spec/*`, `docs/decisions.md`, `docs/PLAN.md`, migrations, roles, and dependencies were not modified.
+- `tests/test_transport_user_agent.py` now passes inside the sandbox with `NO_PROXY=127.0.0.1,localhost` in `.env.test`; all 980 non-live tests passed (the 3 skipped tests are `tests/test_answer_live.py`).
+- Changes remain unstaged on `fix/T-026b-tenant-reads` for the orchestrator.
 
 ## Review (reviewer)
 

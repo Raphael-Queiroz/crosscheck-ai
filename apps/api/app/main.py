@@ -2,6 +2,7 @@ import logging
 import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Annotated, Literal
@@ -179,11 +180,17 @@ def require_visitor(
 VisitorDep = Annotated[uuid.UUID, Depends(require_visitor)]
 
 
+@dataclass(frozen=True)
+class TenantContext:
+    connection: psycopg.Connection
+    tenant_id: uuid.UUID
+
+
 def tenant_connection(
     key: str,
     settings: SettingsDep,
     _visitor: VisitorDep,
-) -> Iterator[psycopg.Connection]:
+) -> Iterator[TenantContext]:
     """A connection scoped to the tenant of `key`; the token is checked first, then the key."""
     with psycopg.connect(
         settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
@@ -192,10 +199,10 @@ def tenant_connection(
         if tenant_id is None:
             raise HTTPException(status_code=404)
         set_tenant(connection, tenant_id)
-        yield connection
+        yield TenantContext(connection=connection, tenant_id=tenant_id)
 
 
-TenantConnection = Annotated[psycopg.Connection, Depends(tenant_connection)]
+TenantConnection = Annotated[TenantContext, Depends(tenant_connection)]
 
 
 def _validate_question(question: str, max_chars: int) -> None:
@@ -209,36 +216,44 @@ def _validate_question(question: str, max_chars: int) -> None:
 
 
 @app.get("/v1/assistants/{key}")
-def assistant_config(connection: TenantConnection) -> AssistantConfig:
-    # Row-level security leaves exactly the resolved tenant visible.
-    row = connection.execute("SELECT name, default_locale, modules FROM tenant").fetchone()
-    if row is None:  # deleted between resolve_tenant and this read
-        raise HTTPException(status_code=404)
-    name, locale, modules = row
-    return AssistantConfig(
-        name=name,
-        locale=locale,
-        suggested_questions=modules.get("suggested_questions") or [],
-        notices=modules.get("notices") or [],
-    )
+def assistant_config(tenant: TenantConnection) -> AssistantConfig:
+    with tenant_scope(tenant.tenant_id):
+        row = tenant.connection.execute(
+            "SELECT name, default_locale, modules FROM tenant WHERE id = %s",
+            (tenant.tenant_id,),
+        ).fetchone()
+        if row is None:  # deleted between resolve_tenant and this read
+            raise HTTPException(status_code=404)
+        name, locale, modules = row
+        return AssistantConfig(
+            name=name,
+            locale=locale,
+            suggested_questions=modules.get("suggested_questions") or [],
+            notices=modules.get("notices") or [],
+        )
 
 
 @app.post("/v1/assistants/{key}/messages")
 def create_message(
     body: MessageRequest,
     visitor_id: VisitorDep,
-    connection: TenantConnection,
+    tenant: TenantConnection,
     settings: SettingsDep,
     providers: ProvidersDep,
 ) -> MessageResponse:
     started = time.monotonic()
-    # Row-level security leaves exactly the resolved tenant visible.
-    row = connection.execute("SELECT id, default_locale, llm_profile FROM tenant").fetchone()
-    if row is None:  # deleted between resolve_tenant and this read
-        raise HTTPException(status_code=404)
-    tenant_id, default_locale, llm_profile = row
+    connection = tenant.connection
+    tenant_id = tenant.tenant_id
 
     with tenant_scope(tenant_id):
+        row = connection.execute(
+            "SELECT default_locale, llm_profile FROM tenant WHERE id = %s",
+            (tenant_id,),
+        ).fetchone()
+        if row is None:  # deleted between resolve_tenant and this read
+            raise HTTPException(status_code=404)
+        default_locale, llm_profile = row
+
         _validate_question(body.question, settings.question_max_chars)
 
         conversation_id = body.conversation_id
@@ -372,15 +387,14 @@ def document_file(document_id: uuid.UUID, settings: SettingsDep, t: str = "") ->
             settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
         ) as connection:
             set_tenant(connection, tenant_id)
-            # Row-level security limits both tables to the signed tenant.
             row = connection.execute(
                 """
                 SELECT document.file_path
                 FROM document JOIN tenant ON tenant.id = document.tenant_id
-                WHERE document.id = %s AND document.status = 'ready'
+                WHERE document.id = %s AND document.tenant_id = %s AND document.status = 'ready'
                   AND (tenant.expires_at IS NULL OR tenant.expires_at > now())
                 """,
-                (document_id,),
+                (document_id, tenant_id),
             ).fetchone()
         if row is None or not row[0]:
             raise HTTPException(status_code=404)
