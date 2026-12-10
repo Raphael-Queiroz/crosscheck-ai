@@ -1,6 +1,6 @@
 # T-026b — Tenant reads name the resolved tenant id
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
