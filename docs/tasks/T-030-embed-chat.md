@@ -1,6 +1,6 @@
 # T-030 — Embed page and chat interface
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -203,3 +203,67 @@ None.
 - No acceptance test (`proxy.spec.ts`, `embed.spec.ts`, `playwright.config.ts`, `fake-api.mjs`), `docker-compose.prod.yml`, `apps/api` code, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified.
 
 ## Review (reviewer)
+
+Reviewed 2026-12-09 by Claude Code (new session), from `git diff main...HEAD` (commits `4d8bff2`, `815b476`, `894f1d4`). The acceptance tests (`proxy.spec.ts`, `embed.spec.ts`, `playwright.config.ts`, `fake-api.mjs`) are unchanged since the writer's commits.
+
+**Requirements.**
+
+| Requirement / item | Result | Evidence |
+|---|---|---|
+| `R-WID-05` (panel content) | pass | `components/embed-chat.tsx:453` (`fixed inset-0`, flex column, scrolling list `:478-480`, input row `shrink-0`); long words wrap with `[overflow-wrap:anywhere]` in statements, titles, quotes. `embed.spec.ts:545` passes at 360, 400 and 1440 px. |
+| `R-WID-06` | pass | `embed-chat.tsx:534-553`: `data-testid="working"`, `role="status"`, `widget.working` and both steps as a fixed list, one spinner, no timer; Send disabled while pending (`:101-107`). `embed.spec.ts:269`, `:297` (EN and PT). |
+| `R-ANS-07` | pass | `components/source-card.tsx`: number, title, `source.page`, italic quote in quotation marks with left rule, revision omitted when `null`, `Open PDF` with `target="_blank"` and `rel="noopener noreferrer"` to `url` as sent; 3-line clamp with `source.more`. `[n]` links jump to and highlight the card of the same turn (`embed-chat.tsx:431-443`, `:591-606`). `embed.spec.ts:325`, `embed-details.spec.ts:101`. |
+| ui-brief 2.2 and visitor token (D-007, D-019) | pass | `lib/turnstile.ts` (storage key `crosscheck.visitor_token`, localStorage only, explicit render script); `embed-chat.tsx:138-254` (render, `POST /v1/visitors`, Bearer header, one retry on `401`, token and conversation id cleared on replacement). Challenge shown in place of suggestions (`:501-505`, `:722-731`). Counter and limit: `:99-107`, `:769`. `embed.spec.ts:169`, `:188`, `:197`, `:212`, `:229`, `:249`, `:486`; `embed-details.spec.ts:185`, `:208`, `:230`. |
+| ui-brief 2.4 and usage line (`R-ABU-09`, display) | pass | `lib/widget-strings.ts:164-201`; `embed.spec.ts:364` (`1.8 s · 3,160 tokens · free`); `embed-unit.spec.ts:62` and `embed-details.spec.ts:142` (pt-BR separators, non-zero cost, null tokens). |
+| ui-brief 2.5 (`R-ANS-03`, display) | pass | `embed-chat.tsx:578-583`; `embed.spec.ts:390`. |
+| ui-brief 2.6 (`R-ANS-04`, `R-ANS-06`, display) | pass | `embed-chat.tsx:641-695`: one refusal for both outcomes, related links `<title> · page n` in a new tab, no statement or card. The cap of three is applied by the API (`apps/api/app/verify.py:12`). `embed.spec.ts:405` (both outcomes). |
+| ui-brief 2.7 (`R-ABU-06`, display) | pass | `embed-chat.tsx:697-718`, input disabled with `widget.limit.paused` (`:745-748`), video strings not shown. `embed.spec.ts:443`. |
+| ui-brief 2.8 | pass | `embed-chat.tsx:341-349`, `:376-384` (conversation id kept from a `200` `error`, question put back), `:555-572`. `embed.spec.ts:462`, `:510`; init failure and unknown key: `embed-details.spec.ts:266`. |
+| ui-brief section 3 | pass | See `R-ANS-07`. |
+| ui-brief section 6 | pass | Light and dark from the same tokens (`app/globals.css`, `prefers-color-scheme`). Contrast computed for the main pairs, all above 4.5:1: light `#525b66` on `#eef0f4` ≈ 6.1, `#1d4ed8` on white ≈ 6.7, `#92400e` on `#fffbeb` ≈ 7, `#b91c1c` on `#fef2f2` ≈ 5.9; dark `#9ca5b0` on `#222730` ≈ 6, `#60a5fa` on `#111418` ≈ 7, `#f87171` on `#181c22` ≈ 6. Focus rings on buttons, links and the text box; Esc closes. System font stack, no font package. The focus trap belongs to the iframe and launcher (T-031). |
+| ui-brief section 7 strings | pass | `lib/widget-strings.ts:87-143` matches every `widget.*` and `source.*` key used here, in English and Portuguese, character for character. |
+| Spec 1, forwarding `/v1/*` | pass | `proxy.ts`: `API_URL` read per request, `NextResponse.rewrite`, matcher `/v1/:path*`. `proxy.spec.ts:5`, `:23`. |
+| Spec 2 and 12, configuration | pass | `lib/embed-config.ts` (no defaults, key name logged), `app/embed/[key]/page.tsx` (`await connection()`); `docker-compose.yml` web service, both `.env.example` files; `docker-compose.prod.yml` untouched. `embed-unit.spec.ts:27-60`; `test_env_example.py` passes. |
+| Spec 9, text only | pass | No `dangerouslySetInnerHTML`, `innerHTML` or Markdown in the diff; links built only from `url`, through `safeHref` (relative or http(s) only). `embed.spec.ts:372`. |
+
+**Commands run by the reviewer** (outside any sandbox; ports 3100 and 3101 were free before and after).
+
+From `apps/web`:
+```
+npm ci            -> found 0 vulnerabilities
+npm run lint      -> > eslint            (no output, exit 0)
+npm run typecheck -> ✓ Types generated successfully   (tsc --noEmit, exit 0)
+npm run build     -> Route (app) ┌ ◐ /  ├ ○ /_not-found  └ /embed/[key] └ ◐ /embed/[key]   ƒ Proxy (Middleware)   (exit 0)
+npm run test:e2e  -> exit=0 secs=28
+  ok 33 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 360 px the panel fills the frame with no horizontal scroll (891ms)
+  ok 34 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 400 px the panel fills the frame with no horizontal scroll (775ms)
+  ok 35 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 1440 px the panel fills the frame with no horizontal scroll (765ms)
+  35 passed (26.6s)
+```
+The Playwright run exits cleanly here: the teardown hang in the Handoff came from AGY's sandbox, not from the configuration.
+
+From `apps/api`:
+```
+uv run --env-file ../../.env.test pytest tests/test_env_example.py
+tests\test_env_example.py .                                              [100%]
+============================== 1 passed in 0.46s ==============================
+```
+
+**What the diff must not contain.**
+- Unrelated changes: none. The writer's commits add the Playwright step to CI, the `.gitignore` lines and the `AGENTS.md` command row for this task.
+- Secrets: none. `TURNSTILE_SITE_KEY` defaults to Cloudflare's public always-pass test key in `docker-compose.yml` only.
+- Network and environment files: the app code calls only `/v1/visitors` and `/v1/assistants/...` and loads the Turnstile script; `process.env` is read only for `API_URL`, `TURNSTILE_SITE_KEY` and `QUESTION_MAX_CHARS`. The implementer tests answer every request in the browser (`page.route`). No code reads an environment file.
+- Hard-coded limits: none. `QUESTION_MAX_CHARS` comes from the environment; the 2-second highlight is a display timing, not a limit.
+- Model output as HTML: none (see spec 9).
+- Dependencies: the eight direct packages are those of spec item 11, with the licenses the Handoff lists (checked in `node_modules`). Transitive packages new in the lockfile: 99 MIT, 4 Apache-2.0, 1 ISC, 1 0BSD (`tslib`), and two licenses outside the `AGENTS.md` list, both pulled by `@tailwindcss/postcss` → `@tailwindcss/node`, dev and build time only:
+  - `lightningcss` 1.33.0 and its 11 platform binaries: MPL-2.0.
+  - `graceful-fs` 4.2.12 (through `enhanced-resolve`): BlueOak-1.0.0 (permissive).
+  Neither reaches the runtime image: `apps/web/Dockerfile` copies only `.next/standalone` and `.next/static`. Tailwind CSS v4 cannot be installed without `lightningcss`, so this is not something the implementer can change.
+
+**Findings.**
+- **Owner gate (not a code finding).** The two transitive licenses above (MPL-2.0, BlueOak-1.0.0) fall under `AGENTS.md` section 6, "Adding a dependency whose license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL". The merge waits for the owner to accept them. The alternative is to drop Tailwind CSS v4, which architecture section 1 names together with shadcn/ui.
+- **minor** `lib/widget-strings.ts:193-200`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings, so this path would drift if the strings change.
+- **minor** `proxy.ts:13`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (`http://host/api` + `/v1/x` gives `http://host/v1/x`). Every `API_URL` in use has no path.
+- **minor** `app/embed/[key]/page.tsx`: with `cacheComponents` the shell is streamed before the env check runs, so a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary rather than a 5xx status. The key name is logged and the panel does not render, which meets the intent of spec item 2. The Handoff reports this.
+
+**Verdict.** `approved`. Every requirement passes and no blocker or major was found. The merge waits for the owner's decision on the two transitive licenses.
