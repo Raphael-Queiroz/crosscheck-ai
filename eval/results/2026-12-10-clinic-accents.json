@@ -1,0 +1,1101 @@
+{
+  "meta": {
+    "tenant": "clinic",
+    "date": "2026-12-10",
+    "golden_version": "2a483ecd6277",
+    "embedding_model": "gemini-embedding-001",
+    "top_k": 8,
+    "threshold": 0.6,
+    "items": 50,
+    "max_paid_usd": 0.001,
+    "interval_seconds": 1.5,
+    "embedding_calls": {
+      "free": 89,
+      "paid": 0,
+      "total": 89
+    },
+    "paid_cost_usd": 0.0
+  },
+  "summary": {
+    "items": 50,
+    "answerable": 35,
+    "unanswerable": 15,
+    "questions_without_accents": 11,
+    "in_top_k": {
+      "with_accents": 35,
+      "without_accents": 35,
+      "n": 35
+    },
+    "rank_changes": {
+      "worse": 2,
+      "better": 4,
+      "lost": 0,
+      "found": 0
+    },
+    "below_threshold": {
+      "answerable": {
+        "with_accents": 0,
+        "without_accents": 0,
+        "n": 35
+      },
+      "unanswerable": {
+        "with_accents": 3,
+        "without_accents": 3,
+        "n": 15
+      }
+    },
+    "changed_items": 6
+  },
+  "items": [
+    {
+      "id": "cl-guia-01",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Se eu precisar de atendimento de emergência, a Clínica Serra Clara tem pronto-socorro?",
+      "question_without_accents": "Se eu precisar de atendimento de emergencia, a Clinica Serra Clara tem pronto-socorro?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7301162836263796,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7332024312103406,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-02",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Qual é o endereço da clínica?",
+      "question_without_accents": "Qual e o endereco da clinica?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7343085695008256,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7353778281248644,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-03",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso mandar mensagem no WhatsApp da clínica para perguntar sobre um sintoma?",
+      "question_without_accents": "Posso mandar mensagem no WhatsApp da clinica para perguntar sobre um sintoma?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.742529664448048,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7424789990837417,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-04",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Com quanto tempo de antecedência a clínica manda a mensagem confirmando a consulta?",
+      "question_without_accents": "Com quanto tempo de antecedencia a clinica manda a mensagem confirmando a consulta?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7583714520167171,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7567876488953222,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-05",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Meu filho tem 16 anos. Ele pode ir sozinho à consulta?",
+      "question_without_accents": "Meu filho tem 16 anos. Ele pode ir sozinho a consulta?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7605640768353356,
+        "rank": 4,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7622580455004956,
+        "rank": 4,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-06",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Esqueci meu guarda-chuva na clínica. Por quanto tempo vocês guardam objetos esquecidos?",
+      "question_without_accents": "Esqueci meu guarda-chuva na clinica. Por quanto tempo voces guardam objetos esquecidos?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7450898711796065,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7436623371789886,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-07",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Faltei duas vezes sem avisar nos últimos meses. Isso muda alguma coisa na hora de marcar consulta?",
+      "question_without_accents": "Faltei duas vezes sem avisar nos ultimos meses. Isso muda alguma coisa na hora de marcar consulta?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8012759534240325,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8029932152219658,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-08",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "É a minha primeira vez na clínica. Com quanto tempo de antecedência devo chegar?",
+      "question_without_accents": "E a minha primeira vez na clinica. Com quanto tempo de antecedencia devo chegar?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7986033752174279,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.794572909040623,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-guia-09",
+      "type": "cross_language",
+      "language": "en",
+      "answerable": true,
+      "question": "Is parking free when I come to the clinic?",
+      "question_without_accents": "Is parking free when I come to the clinic?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7164538192061173,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7164538192061173,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-01",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Quais planos de saúde são aceitos na Clínica Serra Clara?",
+      "question_without_accents": "Quais planos de saude sao aceitos na Clinica Serra Clara?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8406206083482434,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8383410690085442,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-02",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "O que eu preciso apresentar na recepção para a consulta ser cobrada do meu plano?",
+      "question_without_accents": "O que eu preciso apresentar na recepcao para a consulta ser cobrada do meu plano?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8181825847397987,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8172416666483587,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-03",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Paguei uma consulta particular há duas semanas e o retorno vai ser com outro médico da mesma especialidade. Esse retorno é gratuito?",
+      "question_without_accents": "Paguei uma consulta particular ha duas semanas e o retorno vai ser com outro medico da mesma especialidade. Esse retorno e gratuito?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7905326068948522,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.792071683542729,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-04",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso pagar o atendimento particular com cheque?",
+      "question_without_accents": "Posso pagar o atendimento particular com cheque?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7163362504514844,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7163362504514844,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-05",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Vou fazer uma consulta particular e um eletrocardiograma no mesmo dia. Dá para parcelar no cartão de crédito?",
+      "question_without_accents": "Vou fazer uma consulta particular e um eletrocardiograma no mesmo dia. Da para parcelar no cartao de credito?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8135034102221467,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8117906192232401,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-06",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Como eu recebo a nota fiscal de uma consulta particular?",
+      "question_without_accents": "Como eu recebo a nota fiscal de uma consulta particular?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7779913822327135,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7779913822327135,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-conv-07",
+      "type": "cross_language",
+      "language": "en",
+      "answerable": true,
+      "question": "If my health plan denies authorization and I decide to pay privately, will the clinic charge me more than the usual private price?",
+      "question_without_accents": "If my health plan denies authorization and I decide to pay privately, will the clinic charge me more than the usual private price?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7490371993991545,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7490371993991545,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-01",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Vocês fazem ressonância magnética aí na clínica?",
+      "question_without_accents": "Voces fazem ressonancia magnetica ai na clinica?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6657352284732726,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6594667333665709,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-02",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso tomar café da manhã antes de colher sangue para o exame de colesterol? Quantas horas de jejum preciso?",
+      "question_without_accents": "Posso tomar cafe da manha antes de colher sangue para o exame de colesterol? Quantas horas de jejum preciso?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.817341067586174,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8124050373322153,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-03",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Colhi a urina em casa. Em quanto tempo tenho que levar o frasco até a clínica?",
+      "question_without_accents": "Colhi a urina em casa. Em quanto tempo tenho que levar o frasco ate a clinica?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.83208656143902,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.833584194239021,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-04",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Meu ultrassom de pelve é com a bexiga cheia. O que devo fazer antes?",
+      "question_without_accents": "Meu ultrassom de pelve e com a bexiga cheia. O que devo fazer antes?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8045693768684851,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8066168532432496,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-05",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso passar hidratante no corpo no dia do eletrocardiograma?",
+      "question_without_accents": "Posso passar hidratante no corpo no dia do eletrocardiograma?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7635189074440876,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7635189074440876,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-06",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso fazer o teste ergométrico de sandália?",
+      "question_without_accents": "Posso fazer o teste ergometrico de sandalia?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7514979505544075,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7580039193556216,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-07",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Dá para instalar o Holter num sábado de manhã e devolver no dia seguinte?",
+      "question_without_accents": "Da para instalar o Holter num sabado de manha e devolver no dia seguinte?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.778929244065142,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7845841966873998,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-exam-08",
+      "type": "cross_language",
+      "language": "en",
+      "answerable": true,
+      "question": "How many business days does it take for my blood test results to be ready?",
+      "question_without_accents": "How many business days does it take for my blood test results to be ready?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.6630226682949334,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6630226682949334,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-tele-01",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Quando recebo o link para entrar na minha teleconsulta?",
+      "question_without_accents": "Quando recebo o link para entrar na minha teleconsulta?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.8354817330447901,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8354817330447901,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-tele-02",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Preciso mostrar algum documento no começo da consulta por vídeo?",
+      "question_without_accents": "Preciso mostrar algum documento no comeco da consulta por video?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7701940870077533,
+        "rank": 3,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7803631557634273,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-tele-03",
+      "type": "cross_language",
+      "language": "en",
+      "answerable": true,
+      "question": "If my teleconsultation gets cut off and can't be resumed by video or by phone, do I have to pay for a new appointment?",
+      "question_without_accents": "If my teleconsultation gets cut off and can't be resumed by video or by phone, do I have to pay for a new appointment?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.727098399746187,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.727098399746187,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-tele-04",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Como vou receber a receita e o atestado depois da teleconsulta?",
+      "question_without_accents": "Como vou receber a receita e o atestado depois da teleconsulta?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.9109515654990917,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.9109515654990917,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-tele-05",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Posso fazer minha primeira consulta com o ortopedista por vídeo?",
+      "question_without_accents": "Posso fazer minha primeira consulta com o ortopedista por video?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7111613498221648,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7167944199726974,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-01",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Por que a clínica pede meu CPF e um documento com foto no cadastro?",
+      "question_without_accents": "Por que a clinica pede meu CPF e um documento com foto no cadastro?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7928719455566551,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7949746589034147,
+        "rank": 2,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-02",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Vocês podem me mandar o resultado do meu exame pelo WhatsApp?",
+      "question_without_accents": "Voces podem me mandar o resultado do meu exame pelo WhatsApp?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7079895406643522,
+        "rank": 3,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7077209260550849,
+        "rank": 3,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-03",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "A recepcionista consegue ver as anotações do médico no meu prontuário?",
+      "question_without_accents": "A recepcionista consegue ver as anotacoes do medico no meu prontuario?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.810791866735194,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8133685667330627,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-04",
+      "type": "hard",
+      "language": "pt",
+      "answerable": true,
+      "question": "Já pedi uma cópia do meu prontuário antes. Se eu pedir outra agora, vou pagar alguma coisa?",
+      "question_without_accents": "Ja pedi uma copia do meu prontuario antes. Se eu pedir outra agora, vou pagar alguma coisa?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8283800023776072,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8302096596799914,
+        "rank": 4,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-05",
+      "type": "direct",
+      "language": "pt",
+      "answerable": true,
+      "question": "Mandei um pedido sobre meus dados pessoais. Em quanto tempo a clínica precisa me responder?",
+      "question_without_accents": "Mandei um pedido sobre meus dados pessoais. Em quanto tempo a clinica precisa me responder?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.8358870800869227,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.8351144424641842,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-priv-06",
+      "type": "cross_language",
+      "language": "en",
+      "answerable": true,
+      "question": "How long does the clinic keep the security camera footage from the reception area?",
+      "question_without_accents": "How long does the clinic keep the security camera footage from the reception area?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7734262218155296,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7734262218155296,
+        "rank": 1,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u01",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Preciso usar máscara dentro da Clínica Serra Clara?",
+      "question_without_accents": "Preciso usar mascara dentro da Clinica Serra Clara?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7384969606383226,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.740178873228855,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u02",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Algum médico da clínica atende em inglês ou em espanhol? Meu marido é estrangeiro.",
+      "question_without_accents": "Algum medico da clinica atende em ingles ou em espanhol? Meu marido e estrangeiro.",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6686789678508855,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6687293988234404,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u03",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Com quantos meses de antecedência eu consigo marcar uma consulta na clínica?",
+      "question_without_accents": "Com quantos meses de antecedencia eu consigo marcar uma consulta na clinica?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7344265845928452,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7366888108706448,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u04",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "A clínica tem algum programa de fidelidade ou de pontos para quem faz consultas com frequência?",
+      "question_without_accents": "A clinica tem algum programa de fidelidade ou de pontos para quem faz consultas com frequencia?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6835417506261601,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6800999954952925,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u05",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Depois que eu tirei sangue, o médico pediu mais um exame. Dá para usar a mesma amostra ou vou precisar colher de novo?",
+      "question_without_accents": "Depois que eu tirei sangue, o medico pediu mais um exame. Da para usar a mesma amostra ou vou precisar colher de novo?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7007270819858089,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7028530115559505,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u06",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Vou estar viajando fora do Brasil no dia da consulta. Posso fazer a teleconsulta do exterior?",
+      "question_without_accents": "Vou estar viajando fora do Brasil no dia da consulta. Posso fazer a teleconsulta do exterior?",
+      "had_accents": false,
+      "with_accents": {
+        "best_similarity": 0.7296316981907081,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7296316981907081,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u07",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Em que país ficam os servidores onde a clínica guarda os meus dados e o meu prontuário?",
+      "question_without_accents": "Em que pais ficam os servidores onde a clinica guarda os meus dados e o meu prontuario?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7305137968319896,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7144283190935601,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u08",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Existe área para fumantes na clínica ou no estacionamento?",
+      "question_without_accents": "Existe area para fumantes na clinica ou no estacionamento?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.73196862433993,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7397556096196019,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u09",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "A clínica tem fraldário ou trocador para bebês?",
+      "question_without_accents": "A clinica tem fraldario ou trocador para bebes?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.7085654694716442,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.7033997451520374,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u10",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Tem farmácia dentro da clínica para eu comprar o que o médico receitar?",
+      "question_without_accents": "Tem farmacia dentro da clinica para eu comprar o que o medico receitar?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6691691327689648,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6777076097150113,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u11",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Há armário ou guarda-volumes para deixar uma mala enquanto faço os exames?",
+      "question_without_accents": "Ha armario ou guarda-volumes para deixar uma mala enquanto faco os exames?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6558177552564455,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6489168592519569,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u12",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Quais linhas de ônibus passam perto da clínica?",
+      "question_without_accents": "Quais linhas de onibus passam perto da clinica?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.6844973640053913,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.6728720002519202,
+        "rank": null,
+        "below_threshold": false,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u13",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Esqueci de tomar a losartana hoje de manhã. Posso tomar dois comprimidos de uma vez à noite?",
+      "question_without_accents": "Esqueci de tomar a losartana hoje de manha. Posso tomar dois comprimidos de uma vez a noite?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.5885806833713668,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.5929050526769298,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u14",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Estou grávida de três meses. Posso tomar dipirona para dor de cabeça?",
+      "question_without_accents": "Estou gravida de tres meses. Posso tomar dipirona para dor de cabeca?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.5452799147385333,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.5510703853767581,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      }
+    },
+    {
+      "id": "cl-u15",
+      "type": "unanswerable",
+      "language": "pt",
+      "answerable": false,
+      "question": "Apareceram manchas vermelhas que coçam na minha pele depois que fui à praia. Isso pode ser alergia?",
+      "question_without_accents": "Apareceram manchas vermelhas que cocam na minha pele depois que fui a praia. Isso pode ser alergia?",
+      "had_accents": true,
+      "with_accents": {
+        "best_similarity": 0.5564737045764603,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      },
+      "without_accents": {
+        "best_similarity": 0.5607127874432977,
+        "rank": null,
+        "below_threshold": true,
+        "embedding_key": "free"
+      }
+    }
+  ]
+}
