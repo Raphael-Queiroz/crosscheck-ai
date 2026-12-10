@@ -56,10 +56,10 @@ Done when: the first evaluation table (baseline) exists.
 | T-026a | Document file route `GET /v1/documents/{id}/file` and its isolation tests | R-TEN-03 (API and file URL), R-TEN-04 | yes | done | 1 |
 | T-027 | Seed command | R-ING-06 | no | done | 0 |
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
-| T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | approved | 0 |
-| T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | approved | 0 |
-| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | todo | 0 |
-| T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | approved | 0 |
+| T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | done | 0 |
+| T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | done | 0 |
+| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
+| T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
 
@@ -95,7 +95,13 @@ Open minors from the T-027a review (2026-12-09), for the next task that touches 
 
 Open minors from the T-028 review (2026-12-09), for the next task that touches `app/eval.py`: (1) a judge reply with an empty `reason` counts as no verdict; (2) `score_item` skips a golden source whose slug has no title instead of failing (checked by the orchestrator: every golden slug of both tenants maps to a unique seed title today); (3) a run is one open transaction, which a future idle-in-transaction timeout could cut; (4) judge calls advance the free answer-slot rotation, so answer slots do not strictly alternate during an evaluation. `JUDGE_SLOTS` was written to `.env` by script with the owner's approval (2026-12-09).
 
+Owner (2026-12-09), after the first T-029 run aborted at its first item (`text search configuration "public.hybrid_search" does not exist`: the local database had migrations 0001 and 0002 only; `0003_search.sql` was applied with `python -m app.migrate`, documents and the 5,036 chunks unchanged, no paid spend): `seed` and `eval run` must stop at the start, with a clear message, when a migration is pending. For the next task that touches either command.
+
+T-029 runs (owner, 2026-12-09): aviation ran on 2026-12-09 with `EVAL_ITEM_INTERVAL_SECONDS` = 4; 10 items have no `judge-groq` verdict (Groq per-minute limit shared with `free-groq`). Clinic ran on 2026-12-09 (owner moved it up) with `EVAL_ITEM_INTERVAL_SECONDS` = 20, set for that run only (the code default stays 4). The owner decides after the clinic result whether aviation runs again at 20 s; no threshold is proposed and the baseline is not closed before that. Reports show answer correct both by the rule (an unavailable judge counts as wrong) and among items with a defined result (undue refusals count as wrong): aviation 18/30 and 18/22; clinic 22/30 and 22/27. For the next task that touches `app/eval.py`: record the item interval in the result's `meta`. Taken by T-028a (owner, 2026-12-09), with the new judge rule (D-029). The stop on a pending migration stays for a later task (owner): it needs a new migration and read access to `schema_migrations`.
+
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
+
+Audit of 2026-12-10 (owner): a read-only audit of the repository reported 10 findings; the orchestrator checked all of them against the code. The action plan is `docs/audit-2026-12-10-action-plan.md`; work started on 2026-12-10, and the owner accepted its five recommendations (its section 1). It proposes five tasks (T-026b tenant reads name the tenant id, critical; T-029b threshold default 0.60; T-021b a paid call with no answer keeps its reservation, critical; T-028b a failed evaluation run keeps its finished items; T-027b one copy of each duplicated helper). Each task gets its row in the table above when its task file is written. For T-040 from the audit: its item A6 (transaction open during the model call).
 
 Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing and evaluations). Each paid run is logged here.
 
@@ -104,6 +110,8 @@ Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing 
 | 2026-12-09 | T-027 | Paid seed, failed on all 8 documents (`KeyError: 'index'` after HTTP 200); first batch of each document billed, 47,597 tokens (estimate; the counter refunded it, fixed in T-027a) | 0.0071 | 0.0071 |
 | 2026-12-09 | T-027a | Two diagnostic embedding calls (1 sentence; first 14 chunks of `guia-do-paciente`) | 0.0004 | 0.0075 |
 | 2026-12-09 | T-027 | Paid seed with `--retry-failed`: 8 documents ready, 5,036 chunks (estimate US$ 0.1622; recorded by the counter) | 0.1623 | 0.1698 |
+| 2026-12-09 | T-029 | Baseline evaluation, aviation (50 items): `judge-gemini` and 22 answers on `paid-gemini` while the free slots rested (estimate: typical US$ 0.05 for both tenants, worst US$ 0.17) | 0.0337 | 0.2035 |
+| 2026-12-09 | T-029 | Baseline evaluation, clinic (50 items, 20 s interval): `judge-gemini` only, no paid answers | 0.0110 | 0.2145 |
 
 ## M3 — Experience
 
@@ -135,6 +143,10 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 | T-045 | Provider switch drill: pin to paid and back | R-LLM-04 | no | todo | 0 |
 
 ## M5 — Live
+
+Owner (2026-12-09): in production, run the migrations before the seed (`python -m app.migrate`, then `python -m app.seed`).
+
+For T-050 from the audit of 2026-12-10 (`docs/audit-2026-12-10-action-plan.md`, item A7): `docker-compose.prod.yml` logs the API in as the Postgres superuser, which bypasses row-level security; the API must log in as `app`, as in `docker-compose.yml`. The file also lacks the `migrate` service, the files volume and every API setting. The deploy health check in `.github/workflows/ci.yml` reads the web root, which answers HTTP 200 while the API is down; check the `api` service instead.
 
 Done when: the release checklist in `requirements.md` (OPS, DOC) is closed. Every task here is behind an owner gate.
 

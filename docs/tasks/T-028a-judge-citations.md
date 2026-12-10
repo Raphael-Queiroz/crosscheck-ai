@@ -1,6 +1,6 @@
 # T-028a — Judges see the verified citations; item interval in the result
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
