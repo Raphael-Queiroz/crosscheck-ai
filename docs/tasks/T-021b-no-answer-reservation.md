@@ -1,6 +1,6 @@
 # T-021b — A paid call with no answer keeps its reservation (audit A3)
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
@@ -101,13 +101,70 @@ Please confirm the boundary choices in items 1–4 below (all stay unchanged und
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/providers.py`:
+  - Added `no_answer: bool = False` to `_Unavailable` and updated its docstring (and the module docstring to cite `D-034`) so `_Unavailable` distinguishes HTTP 429/5xx (releases a paid reservation) from `TransportError` (keeps it) while `embed_query` still falls back from the free key to the paid key on both with the same scrubbed `str(error)`.
+  - Updated `ProviderLayer._attempt`: removed the `release()` call in the `except TransportError` branch so a paid answer or judge slot keeps its whole reservation on no answer, keeping the warning log line, post-call cooldown (`LLM_SLOT_COOLDOWN_SECONDS`), `FAILURE` result, and `Generation(outcome="error")` unchanged.
+  - Updated `ProviderLayer._embed_call` to raise `_Unavailable(detail, no_answer=True)` on `TransportError` (leaving HTTP 429 and 5xx as `no_answer=False`), and updated `ProviderLayer._paid_embed` to release the reservation only when `reserved and not error.no_answer`, keeping the warning log line and `ProviderError` message unchanged.
+- `apps/api/tests/test_no_answer_reservation_extra_unit.py` (new, fakes and monkeypatched `providers.urlopen` only):
+  - Covers `_attempt` on slow `TransportError` (warning log, post-call cooldown timing, `Generation(outcome="error", cost_usd=0.0)`, `adjust_paid` not called), pinned paid slot (`llm_pin_slot`) hitting cooldown and then `PAID_DAILY_CAP_USD`, multiple paid slots `[p, t]` (both second succeeding and second blocked by cap), `embed_query` free `TransportError` falling back to paid `TransportError` (scrubbed warning/error, reservation kept), paid HTTP 429/503/400 (reservation released), and paid cap already exhausted (`LimitReached`, zero paid calls), `embed_documents` reaching `PAID_DAILY_CAP_USD` after a kept no-answer reservation, and `urllib_transport` end-to-end (`TimeoutError`, `ConnectionResetError`, and mid-body read failure on HTTP 204) keeping reservations on both answer and embedding paths.
+- `apps/api/tests/test_no_answer_reservation_db.py` (new, real test Postgres via `db` fixture and `PgUsageStore`):
+  - Covers `PgUsageStore` persisting kept reservations in `usage_counter` for paid answers (blocking at `PAID_DAILY_CAP_USD` after cooldown and resetting the next UTC day), paid `embed_documents` (HTTP 503 releasing vs. `TransportError` persisting and blocking subsequent calls with `LimitReached`), `embed_query` free-to-paid `TransportError` persisting and blocking the next call, and deterministic barrier-synchronized concurrent `TransportError`s (6 threads, cap for 3) for both paid answers and paid embeddings staying at or under `PAID_DAILY_CAP_USD`.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  76 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_no_answer_reservation.py tests/test_providers.py tests/test_providers_unit.py tests/test_embedding_charges.py` (exit 0):
+  ```
+  tests\test_no_answer_reservation.py .............                        [  7%]
+  tests\test_providers.py ...........................................      [ 33%]
+  tests\test_providers_unit.py ........................................... [ 59%]
+  .....................................................                    [ 91%]
+  tests\test_embedding_charges.py ..............                           [100%]
+  ============================= 166 passed in 0.74s =============================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_no_answer_reservation.py tests/test_no_answer_reservation_extra_unit.py tests/test_no_answer_reservation_db.py tests/test_providers.py tests/test_providers_unit.py tests/test_embedding_charges.py` (exit 0):
+  ```
+  tests\test_no_answer_reservation.py .............                        [  7%]
+  tests\test_no_answer_reservation_extra_unit.py .............             [ 14%]
+  tests\test_no_answer_reservation_db.py .....                             [ 16%]
+  tests\test_providers.py ...........................................      [ 40%]
+  tests\test_providers_unit.py ........................................... [ 63%]
+  .....................................................                    [ 92%]
+  tests\test_embedding_charges.py ..............                           [100%]
+  ============================= 184 passed in 1.96s =============================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_no_answer_reservation.py .............                        [ 55%]
+  tests\test_no_answer_reservation_db.py .....                             [ 56%]
+  tests\test_no_answer_reservation_extra_unit.py .............             [ 57%]
+  tests\test_providers.py ...........................................      [ 61%]
+  tests\test_providers_db.py ........                                      [ 62%]
+  tests\test_providers_unit.py ........................................... [ 66%]
+  .....................................................                    [ 71%]
+  ...
+  tests\test_transport_user_agent.py ...                                   [ 90%]
+  tests\test_verify.py ..............................                      [ 93%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ============ 1046 passed, 3 skipped, 1 warning in 80.40s (0:01:20) ============
+  ```
 
-**Deviations from the spec.** Or `None`.
+**Deviations from the spec.**
+None.
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+**Notes.**
+- Acceptance tests (`tests/test_no_answer_reservation.py`, `tests/test_providers.py`, `tests/test_providers_unit.py`, `tests/test_embedding_charges.py`), `UsageStore`, `PgUsageStore`, `urllib_transport`, `embed_query`, configuration keys, `docs/spec/*`, `docs/decisions.md`, `docs/PLAN.md`, and `docker-compose.prod.yml` were not modified.
+- No existing test from another task failed under the new behavior; all 1,046 non-live tests passed (the 3 skipped tests are `tests/test_answer_live.py`).
+- Changes remain unstaged on `fix/T-021b-no-answer-keeps-reservation` for the orchestrator.
 
 ## Review (reviewer)
 
