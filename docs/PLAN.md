@@ -62,7 +62,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
 | T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 | T-029b | Evidence threshold defaults to 0.60, `-1` turns it off (audit A1, D-033) | R-RET-03 | no | done | 0 |
-| T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | spec-ready | 0 |
+| T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | in-progress | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
 
@@ -107,6 +107,8 @@ T-029 runs (owner, 2026-12-09): aviation ran on 2026-12-09 with `EVAL_ITEM_INTER
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 
 Audit of 2026-12-10 (owner): a read-only audit of the repository reported 10 findings; the orchestrator checked all of them against the code. The action plan is `docs/audit-2026-12-10-action-plan.md`; work started on 2026-12-10, and the owner accepted its five recommendations (its section 1). It proposes five tasks (T-026b tenant reads name the tenant id, critical; T-029b threshold default 0.60; T-021b a paid call with no answer keeps its reservation, critical; T-028b a failed evaluation run keeps its finished items; T-027b one copy of each duplicated helper). Each task gets its row in the table above when its task file is written. For T-040 from the audit: its item A6 (transaction open during the model call).
+
+For T-033 and T-041 from the T-021b spec check (2026-12-10): a paid embedding with no answer keeps its reservation (D-034) and, unlike an answer slot, has no rest after it, so during a network outage a worker loop over many trial documents can spend the day's paid cap on kept reservations. Decide there whether paid embeddings need a rest or a stop after a no-answer (owner gate: it is a limit rule). Minor for the next task that touches `app/providers.py`: `embed_query` takes one `now` for the free and the paid key, so a free-key call that ends after 00:00 UTC books the paid reservation on the previous day.
 
 Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing and evaluations). Each paid run is logged here.
 
