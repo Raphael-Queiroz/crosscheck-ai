@@ -1,6 +1,6 @@
 # T-029b — Evidence threshold defaults to 0.60 (audit A1)
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
