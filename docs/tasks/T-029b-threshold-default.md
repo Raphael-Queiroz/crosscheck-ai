@@ -1,6 +1,6 @@
 # T-029b — Evidence threshold defaults to 0.60 (audit A1)
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation)
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -32,8 +32,8 @@
    - Passing `None` as an argument in Python stays allowed and means "off" (existing tests construct `Settings(..., retrieval_min_similarity=None)`).
    - The value 0.60 appears once in the code, as the field's default (`AGENTS.md` section 4). The validator does not repeat it as a literal.
 2. `docker-compose.yml`, `api` service: `RETRIEVAL_MIN_SIMILARITY: ${RETRIEVAL_MIN_SIMILARITY:-0.60}`.
-3. `.env.example` does not change: the key stays without a value.
-4. Update the comment or docstring that still says an empty value turns the check off, if one exists.
+3. `.env.example`: the key stays without a value. Only its comment (line 36) changes, to say that empty means the default 0.60 and `-1` turns the check off (D-030, D-033). (Answer to the spec check.)
+4. Update any other comment or docstring that still says an empty value turns the check off.
 
 **Acceptance tests.** Committed on the branch by the writer before implementation.
 - `apps/api/tests/test_threshold_default_unit.py` (new):
@@ -55,7 +55,7 @@
 - `uv run --env-file ../../.env.test pytest`: the full suite passes. If a test of another task fails because it relied on the threshold being off by default, do not change that test: stop and list it in the Handoff.
 
 **Out of scope.**
-- `.env.example`, `docs/spec/*`, `docs/decisions.md` (D-033 is written by the writer).
+- The value of `RETRIEVAL_MIN_SIMILARITY` in `.env.example` (only its comment changes, item 3), `docs/spec/*`, `docs/decisions.md` (D-033 is written by the writer).
 - `pipeline.py`, `accent_check.py`, `eval.py`, `search.py`.
 - `docker-compose.prod.yml` (T-050) and the other audit items.
 - The open minors listed in `docs/PLAN.md`.
@@ -63,7 +63,19 @@
 
 ## Spec check (implementer, before any code)
 
-Questions and contradictions, or `No questions`.
+One contradiction between **What to build** items 3–4 and **Out of scope**:
+
+1. **Stale comment in `.env.example:36` vs. `.env.example` being out of scope.** Item 4 asks to "Update the comment or docstring that still says an empty value turns the check off, if one exists." Across the repository outside `docs/`, the only comment or docstring that says an empty value disables the check is `.env.example:36`:
+   ```
+   # Minimum cosine similarity to call the answer model (-1 to 1); empty disables the check (D-025).
+   RETRIEVAL_MIN_SIMILARITY=
+   ```
+   (`apps/api/app/config.py:55` has only the validator method name `blank_similarity_is_none`, with no comment or docstring, which will be renamed under item 1; `pipeline.py`, `accent_check.py`, `search.py`, `eval.py`, and `main.py` have no such comment or docstring.) However, item 3 says "`.env.example` does not change: the key stays without a value" and **Out of scope** lists `.env.example`.
+   - Should `.env.example:36` stay untouched (keeping `.env.example` strictly out of scope), or should the comment on line 36 be updated to describe the 0.60 default and `-1` to disable (D-030, D-033) while keeping `RETRIEVAL_MIN_SIMILARITY=` without a value?
+
+No other questions or contradictions between the spec, `docs/spec/architecture.md`, `docs/decisions.md` (D-025, D-030, D-033), `docs/audit-2026-12-10-action-plan.md` (item A1), and the committed acceptance tests.
+
+**Writer's answer (2026-12-10).** Update the comment on `.env.example:36`; keep the key without a value. Spec items 3 and 4 and Out of scope edited.
 
 ## Handoff (implementer)
 
