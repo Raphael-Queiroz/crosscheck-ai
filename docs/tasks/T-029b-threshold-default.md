@@ -1,6 +1,6 @@
 # T-029b — Evidence threshold defaults to 0.60 (audit A1)
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -79,13 +79,61 @@ No other questions or contradictions between the spec, `docs/spec/architecture.m
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/config.py`:
+  - Changed `Settings.retrieval_min_similarity` default from `None` to `0.60` (keeping `ge=-1.0, le=1.0, allow_inf_nan=False`); `0.60` appears once in code as the field's default.
+  - Renamed `blank_similarity_is_none` to `blank_similarity_uses_default` (`mode="before"`), returning `cls.model_fields["retrieval_min_similarity"].default` for empty/whitespace-only strings while continuing to reject booleans and allow explicit `None`.
+  - Added `minus_one_disables_similarity` (`mode="after"`), converting any parsed `-1.0` to `None` so `pipeline.py` and `accent_check.py` skip the evidence check unchanged (D-033).
+- `docker-compose.yml`:
+  - Updated `api` service `RETRIEVAL_MIN_SIMILARITY` to `${RETRIEVAL_MIN_SIMILARITY:-0.60}`.
+- `.env.example`:
+  - Updated the comment on line 36 to state that empty means the default `0.60` and `-1` turns the check off (D-030, D-033), keeping `RETRIEVAL_MIN_SIMILARITY=` without a value.
+- `apps/api/tests/test_threshold_default_extra_unit.py` (new):
+  - Covers branches not directly tested by the acceptance tests: explicit `retrieval_min_similarity=None` overriding unset/blank/numeric env vars, blank Python arguments using the `0.60` default, `-1e0`/`"-1"`/`Decimal("-1")` turning the check off, rejection of `"true"`/`"false"`/`"null"`/`"None"` env strings, and exact `0.60` similarity reaching `generate_answer`.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  73 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_threshold_default_unit.py tests/test_messages_unit.py tests/test_messages_extra_unit.py` (exit 0):
+  ```
+  tests\test_threshold_default_unit.py ........................            [ 25%]
+  tests\test_messages_unit.py ..................................           [ 61%]
+  tests\test_messages_extra_unit.py .....................................  [100%]
+  ======================== 95 passed, 1 warning in 0.85s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_threshold_default_unit.py tests/test_threshold_default_extra_unit.py tests/test_messages_unit.py tests/test_messages_extra_unit.py` (exit 0):
+  ```
+  tests\test_threshold_default_unit.py ........................            [ 22%]
+  tests\test_threshold_default_extra_unit.py ...........                   [ 33%]
+  tests\test_messages_unit.py ..................................           [ 65%]
+  tests\test_messages_extra_unit.py .....................................  [100%]
+  ======================= 106 passed, 1 warning in 0.98s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_threshold_default_extra_unit.py ...........                   [ 87%]
+  tests\test_threshold_default_unit.py ........................            [ 89%]
+  tests\test_transport_user_agent.py ...                                   [ 90%]
+  tests\test_verify.py ..............................                      [ 93%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ============ 1015 passed, 3 skipped, 1 warning in 76.67s (0:01:16) ============
+  ```
 
-**Deviations from the spec.** Or `None`.
+**Deviations from the spec.**
+None.
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+**Notes.**
+- Acceptance tests (`tests/test_threshold_default_unit.py`, `tests/test_messages_unit.py`, `tests/test_messages_extra_unit.py`), `pipeline.py`, `accent_check.py`, `eval.py`, `search.py`, `docs/spec/*`, `docs/decisions.md`, `docs/PLAN.md`, and `docker-compose.prod.yml` were not modified.
+- No existing test from another task failed under the 0.60 default; all 1,015 non-live tests passed (the 3 skipped tests are `tests/test_answer_live.py`).
+- Changes remain unstaged on `fix/T-029b-threshold-default` for the orchestrator.
 
 ## Review (reviewer)
 

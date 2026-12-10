@@ -46,18 +46,24 @@ class Settings(IndexingSettings):
     retrieval_candidates: int = 30
     retrieval_rrf_k: int = 60
     retrieval_min_similarity: float | None = Field(
-        default=None, ge=-1.0, le=1.0, allow_inf_nan=False
+        default=0.60, ge=-1.0, le=1.0, allow_inf_nan=False
     )
     question_max_chars: int = 500
 
     @field_validator("retrieval_min_similarity", mode="before")
     @classmethod
-    def blank_similarity_is_none(cls, value: object) -> object:
+    def blank_similarity_uses_default(cls, value: object) -> object:
         if isinstance(value, bool):
             raise ValueError("must be a number")
         if isinstance(value, str) and not value.strip():
-            return None
+            return cls.model_fields["retrieval_min_similarity"].default
         return value
+
+    @field_validator("retrieval_min_similarity", mode="after")
+    @classmethod
+    def minus_one_disables_similarity(cls, value: float | None) -> float | None:
+        # -1 turns the evidence check off (D-033).
+        return None if value == -1.0 else value
 
     @field_validator("session_secret", "turnstile_secret")
     @classmethod
