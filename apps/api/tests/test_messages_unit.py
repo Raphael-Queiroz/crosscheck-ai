@@ -131,7 +131,8 @@ def test_question_and_threshold_settings_have_their_defaults(monkeypatch):
     settings = Settings(**REQUIRED)
 
     assert settings.question_max_chars == 500
-    assert settings.retrieval_min_similarity is None
+    # An empty value means the default 0.60, not "threshold off" (D-033, T-029b).
+    assert settings.retrieval_min_similarity == 0.60
 
 
 @pytest.mark.parametrize(

@@ -107,19 +107,20 @@ def test_configure_logging_is_idempotent_and_keeps_existing_handlers():
 # --- Settings and .env.example ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", [-1.0, 0.0, 1.0])
+# -1 turns the threshold off (D-033); its own tests are in test_threshold_default_unit.py.
+@pytest.mark.parametrize("value", [-0.99, 0.0, 1.0])
 def test_retrieval_min_similarity_accepts_boundary_values(value):
     settings = Settings(**REQUIRED, retrieval_min_similarity=value)
 
     assert settings.retrieval_min_similarity == value
 
 
-def test_whitespace_retrieval_min_similarity_env_is_unset(monkeypatch):
+def test_whitespace_retrieval_min_similarity_env_means_the_default(monkeypatch):
     monkeypatch.setenv("RETRIEVAL_MIN_SIMILARITY", "   ")
 
     settings = Settings(**REQUIRED)
 
-    assert settings.retrieval_min_similarity is None
+    assert settings.retrieval_min_similarity == 0.60
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), True, False])
@@ -384,13 +385,13 @@ def test_docker_compose_api_uses_required_defaults_and_optional_syntax():
         "RETRIEVAL_CANDIDATES": "30",
         "RETRIEVAL_RRF_K": "60",
         "QUESTION_MAX_CHARS": "500",
+        "RETRIEVAL_MIN_SIMILARITY": "0.60",
     }
     for key, default in defaults.items():
         assert env[key] == f"${{{key}:-{default}}}"
 
     optional = [
         "LLM_PIN_SLOT",
-        "RETRIEVAL_MIN_SIMILARITY",
         "GEMINI_FREE_API_KEY",
         "GEMINI_PAID_API_KEY",
         "GROQ_API_KEY",

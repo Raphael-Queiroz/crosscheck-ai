@@ -181,7 +181,7 @@ Every limit is a key. The defaults below are development defaults; production va
 | `EVAL_ITEM_INTERVAL_SECONDS` | 4 | Pause between golden items in `eval run`, for provider rate limits (T-028) |
 | `EVAL_SHORT_QUOTE_CHARS` | 20 | Evaluation only: an answer whose longest accepted quote is shorter is counted apart (T-028); not a product limit |
 | `RETRIEVAL_TOP_K` | 8 | Chunks sent to the model |
-| `RETRIEVAL_MIN_SIMILARITY` | 0.60 (D-030) | Evidence threshold |
+| `RETRIEVAL_MIN_SIMILARITY` | 0.60 (D-030); empty means 0.60, `-1` turns the check off (D-033) | Evidence threshold |
 | `RETRIEVAL_CANDIDATES` | 30 | Chunks taken from each of the full-text and vector lists before fusion (D-023) |
 | `RETRIEVAL_RRF_K` | 60 | Constant of reciprocal-rank fusion (D-023) |
 | `CHUNK_CHARS`, `CHUNK_OVERLAP` | 1000, 150 | |
