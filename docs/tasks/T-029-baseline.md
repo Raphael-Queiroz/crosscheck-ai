@@ -70,5 +70,5 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 ## Decisions (owner)
 
 - `RETRIEVAL_MIN_SIMILARITY` = 0.60 (2026-12-09, D-030), on the 2026-12-09 numbers, set in `.env` before the aviation rerun. Lowest answerable best similarity: 0.643 aviation, 0.663 clinic; unanswerable cut by the threshold: 3/15 clinic, 0/15 aviation; the model refused 15/15 in both.
-- Accents, evidence (2026-12-10, T-029a, `eval/results/2026-12-10-clinic-accents.md` on PR #42): clinic questions without accents keep the reference page in the top 8 in 35/35 answerable items, as with accents; ranks move within the top 8 in 6 items (4 better, 2 worse, worst 1 to 4 on `cl-priv-04`); no item crosses the 0.60 threshold either way; 89 free embeddings, US$ 0. Orchestrator's recommendation: no change to the search for accents. Owner decision pending.
-- Pending: minimum quote length, third slot, accents (decision).
+- Accents, evidence (2026-12-10, T-029a, `eval/results/2026-12-10-clinic-accents.md` on PR #42): clinic questions without accents keep the reference page in the top 8 in 35/35 answerable items, as with accents; ranks move within the top 8 in 6 items (4 better, 2 worse, worst 1 to 4 on `cl-priv-04`); no item crosses the 0.60 threshold either way; 89 free embeddings, US$ 0. Owner decision (2026-12-10, D-031): no change to the search for accents.
+- Pending: minimum quote length, third slot.
