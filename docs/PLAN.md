@@ -100,6 +100,8 @@ T-029 runs (owner, 2026-12-09): aviation ran on 2026-12-09 with `EVAL_ITEM_INTER
 
 For T-028 from T-025 (owner, 2026-12-09): a very short quote ("the") verifies against almost any chunk (D-024 has no minimum length). The evaluation records, per item, how many citations verification dropped and the length of each accepted citation, so the table shows how many answers passed only with short citations. The owner decides on a minimum quote length in T-029, with those numbers; no rule before that.
 
+Audit of 2026-12-10 (owner): a read-only audit of the repository reported 10 findings; the orchestrator checked all of them against the code. The action plan is `docs/audit-2026-12-10-action-plan.md`; work starts on 2026-12-11. It proposes five tasks (T-026b tenant reads name the tenant id, critical; T-029b threshold default 0.60; T-021b a paid call with no answer keeps its reservation, critical; T-028b a failed evaluation run keeps its finished items; T-027b one copy of each duplicated helper) and lists five owner decisions to take first (its section 1). Each task gets its row in the table above when its task file is written. For T-040 from the audit: its item A6 (transaction open during the model call).
+
 Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing and evaluations). Each paid run is logged here.
 
 | Date | Task | What | Cost (USD) | Running total |
@@ -140,6 +142,8 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 ## M5 — Live
 
 Owner (2026-12-09): in production, run the migrations before the seed (`python -m app.migrate`, then `python -m app.seed`).
+
+For T-050 from the audit of 2026-12-10 (`docs/audit-2026-12-10-action-plan.md`, item A7): `docker-compose.prod.yml` logs the API in as the Postgres superuser, which bypasses row-level security; the API must log in as `app`, as in `docker-compose.yml`. The file also lacks the `migrate` service, the files volume and every API setting. The deploy health check in `.github/workflows/ci.yml` reads the web root, which answers HTTP 200 while the API is down; check the `api` service instead.
 
 Done when: the release checklist in `requirements.md` (OPS, DOC) is closed. Every task here is behind an owner gate.
 
