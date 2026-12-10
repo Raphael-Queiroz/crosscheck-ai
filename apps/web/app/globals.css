@@ -1,10 +1,41 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
 :root {
   color-scheme: light dark;
   --background: #f6f7f9;
+  --foreground: #16191d;
+  --card: #ffffff;
+  --card-foreground: #16191d;
+  --popover: #ffffff;
+  --popover-foreground: #16191d;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #eef0f4;
+  --secondary-foreground: #16191d;
+  --muted: #eef0f4;
+  --muted-foreground: #525b66;
+  --accent: #e5e9f0;
+  --accent-foreground: #16191d;
+  --destructive: #b91c1c;
+  --border: #d5dae2;
+  --input: #c6cdd7;
+  --ring: #1d4ed8;
+  --radius: 0.5rem;
+
+  /* Widget state lines (ui-brief section 6), WCAG AA against their surfaces. */
+  --state-partial: #92400e;
+  --state-partial-bg: #fffbeb;
+  --state-partial-border: #f59e0b;
+  --state-error: #b91c1c;
+  --state-error-bg: #fef2f2;
+  --state-error-border: #f87171;
+
+  /* Home status card tokens. */
   --surface: #ffffff;
-  --border: #d9dde3;
   --text: #16191d;
-  --muted: #5b6470;
   --ok: #1a7f37;
   --error: #c62828;
   --checking: #8a929c;
@@ -13,37 +44,90 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #111418;
-    --surface: #1a1e24;
+    --foreground: #eef0f3;
+    --card: #181c22;
+    --card-foreground: #eef0f3;
+    --popover: #181c22;
+    --popover-foreground: #eef0f3;
+    --primary: #60a5fa;
+    --primary-foreground: #0b1220;
+    --secondary: #222730;
+    --secondary-foreground: #eef0f3;
+    --muted: #222730;
+    --muted-foreground: #9ca5b0;
+    --accent: #272d37;
+    --accent-foreground: #eef0f3;
+    --destructive: #f87171;
     --border: #2e343c;
+    --input: #3b434f;
+    --ring: #60a5fa;
+
+    --state-partial: #fbbf24;
+    --state-partial-bg: #272010;
+    --state-partial-border: #785513;
+    --state-error: #f87171;
+    --state-error-bg: #2b1618;
+    --state-error-border: #7f2d32;
+
+    --surface: #181c22;
     --text: #eef0f3;
-    --muted: #9aa3ae;
     --ok: #4cc26b;
     --error: #f0736c;
     --checking: #7c8590;
   }
 }
 
-* {
-  box-sizing: border-box;
+@theme inline {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
 }
 
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  line-height: 1.5;
-}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
 
-main {
-  max-width: 32rem;
-  margin: 0 auto;
-  padding: 3rem 1rem;
-}
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
 
-h1 {
-  margin: 0 0 1.5rem;
-  font-size: 1.5rem;
+  main {
+    max-width: 32rem;
+    margin: 0 auto;
+    padding: 3rem 1rem;
+  }
+
+  h1 {
+    margin: 0 0 1.5rem;
+    font-size: 1.5rem;
+  }
 }
 
 .status {
@@ -66,7 +150,7 @@ h1 {
 }
 
 .status .checked {
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 0.875rem;
 }
 

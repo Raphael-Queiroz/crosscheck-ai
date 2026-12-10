@@ -70,7 +70,7 @@ Stop and wait for the owner before any of these:
 - Closing a milestone. Write the milestone summary in `docs/PLAN.md` first.
 - Any change to `docs/spec/requirements.md`, to a limit or a spending cap.
 - Anything involving secrets, API keys, paid providers, DNS, the VPS, or the deploy job in CI.
-- Adding a dependency whose license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL.
+- Adding a dependency whose license is not MIT, BSD, Apache-2.0, ISC or PostgreSQL, when it is a direct dependency or reaches the runtime image; a transitive build-only dependency under MPL-2.0, BlueOak-1.0.0, CC0 or CC-BY needs no gate but is listed in a decision.
 - Deleting data, rewriting Git history, or force-pushing.
 - Every merge to `main` once the deploy secrets exist in the repository, because a merge then deploys to production.
 - A task that is `blocked`.
@@ -101,12 +101,14 @@ Run from the directory shown. These are the same checks CI runs.
 | `apps/api` | `uv run --env-file ../../.env python -m app.seed --estimate` | Prepare showcase PDFs, run `golden_check`, and estimate paid indexing cost (`R-ING-06`, D-027; downloads ~123 MB from faa.gov, US$ 0, touches no database) |
 | `apps/api` | `uv run --env-file ../../.env python -m app.seed --data-dir ../../data` | **Paid** — seed both showcase tenants and index on the paid embedding key (`R-ING-06`, D-017; on Windows `DATA_DIR` comes from `--data-dir`; orchestrator runs only after the owner approves `--estimate`; pass `--retry-failed` to retry failed/processing documents) |
 | `apps/api` | `uv run --env-file ../../.env python -m app.eval run <tenant> [--limit N]` | **Paid** — run a showcase tenant's golden set through the pipeline and two judges, writing `eval/results/<date>-<tenant>.json` and `.md` (`R-EVL-03..07`, D-028; uses paid `judge-gemini`, and the paid answer slot when free slots rest; orchestrator runs only with the owner's approval) |
+| `apps/api` | `uv run --env-file ../../.env python -m app.accent_check <tenant> --max-paid-usd <USD> --interval-seconds <S>` | Diagnostic — compare retrieval rank and similarity with and without accents on a showcase golden set, writing `eval/results/<date>-<tenant>-accents.json` and `.md` (`R-RET-01`, `R-RET-03`; uses the free embedding key first and stops before the next call at `--max-paid-usd`; no answer model or judge) |
 | `apps/api` | `uv run pytest` | Tests (database tests need Postgres via `docker compose up -d db` and read `DATABASE_URL_ADMIN`, `APP_DB_PASSWORD`, `MAINTENANCE_DB_PASSWORD` and `EMBED_DIM` from the environment; locally: `uv run --env-file ../../.env.test pytest`; `.env.test` holds only the local test Postgres credentials and no API key, and is ignored by Git) |
 | `apps/api` | `CROSSCHECK_LIVE_TESTS=1 uv run --env-file ../../.env pytest tests/test_answer_live.py` | Live answer-contract tests on free slots only (`R-ANS-08`, `R-LNG-01`) and the embedding-order test on the free embedding key (`R-LLM-05`; on Windows set `CROSSCHECK_LIVE_TESTS=1` first; ~4 to 8 answer calls + 3 embedding calls, US$ 0; not run by CI) |
 | `apps/web` | `npm ci` | Install dependencies |
 | `apps/web` | `npm run lint` | Lint |
 | `apps/web` | `npm run typecheck` | Types |
 | `apps/web` | `npm run build` | Production build |
+| `apps/web` | `npm run test:e2e` | Browser tests with Playwright (T-030): starts `next dev` on port 3100 and a fake API on 3101; every `/v1` call is answered in the browser or by the fake API, US$ 0. Needs Chromium once: `npx playwright install chromium` |
 | repo root | `docker compose up --build` | Run the whole stack locally |
 
 When a task adds a command (seed, eval, browser test), it also adds a row here.

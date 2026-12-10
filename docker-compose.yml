@@ -74,6 +74,8 @@ services:
     build: ./apps/web
     environment:
       API_URL: http://api:8000
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
+      QUESTION_MAX_CHARS: ${QUESTION_MAX_CHARS:-500}
     ports:
       - "3000:3000"
     depends_on:

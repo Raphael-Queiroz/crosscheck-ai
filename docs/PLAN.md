@@ -59,6 +59,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | done | 0 |
 | T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | done | 0 |
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
+| T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
 
@@ -118,13 +119,15 @@ Done when: every journey works at 360 px and 1440 px.
 
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
-| T-030 | Embed page and chat interface | R-WID-05, R-WID-06, R-ANS-07 | no | todo | 0 |
-| T-031 | `widget.js` loader and allowed origins | R-WID-01..04 | no | todo | 0 |
+| T-030 | Embed page and chat interface | R-WID-05, R-WID-06, R-ANS-07 | no | done | 0 |
+| T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | todo | 0 |
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | todo | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | todo | 0 |
 | T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
 | T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
 | T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
+
+Open minors from the T-030 review (2026-12-09), for the next task that touches each file: (1) `apps/web/lib/widget-strings.ts` `formatUsage`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings of `ui-brief.md`; (2) `apps/web/proxy.ts`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (none in use today; fix before an `API_URL` with a path, M5 at the latest); (3) `apps/web/app/embed/[key]/page.tsx`: a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary instead of a 5xx, because `cacheComponents` streams the shell first (the key name is logged).
 
 ## M4 — Protections
 
@@ -155,6 +158,8 @@ Done when: the release checklist in `requirements.md` (OPS, DOC) is closed. Ever
 | T-053 | Final evaluation with the chain pinned, table published | R-EVL-03..07 | no | todo | 0 |
 | T-054 | README and "Security and abuse protection" section | R-DOC-01, R-DOC-02 | no | todo | 0 |
 | T-055 | Release `v0.1.0` | R-DOC-03 | no | todo | 0 |
+
+For M5 from D-031: the third-party license list of the published `web` image must include the libvips notice (LGPL-3.0-or-later, `@img/sharp-libvips-*` through `sharp` and `next`).
 
 ## M6 — Presentation package
 
