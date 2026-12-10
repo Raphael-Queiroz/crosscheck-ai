@@ -1,6 +1,6 @@
 # T-030 — Embed page and chat interface
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -117,5 +117,89 @@ Confirmed before implementation: `24 failed` (after the spec check answers; `23 
 4. Yes: `apps/web/.env.example` gets `QUESTION_MAX_CHARS` as well, with a comment.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/web/proxy.ts`: added Next.js 16 Proxy matching `/v1/:path*` that reads `API_URL` at request time and forwards `/v1/*` requests (method, path, query string, headers including `Authorization` and `Range`, body, status, and response headers) via `NextResponse.rewrite`, returning `502` and logging if `API_URL` is missing or invalid.
+- `apps/web/lib/embed-config.ts`: added `parseEmbedConfig` to validate `TURNSTILE_SITE_KEY` (non-empty) and `QUESTION_MAX_CHARS` (strict positive safe integer) with no defaults in code, logging the key name and throwing on missing or invalid values.
+- `apps/web/app/embed/[key]/page.tsx`: added the `/embed/[key]` Server Component page wrapped in `<Suspense>`, awaiting `connection()` and `params` so `TURNSTILE_SITE_KEY` and `QUESTION_MAX_CHARS` are read at request time and passed to `<EmbedChat>` alongside the URL `key`.
+- `apps/web/lib/widget-strings.ts`: added API payload types, binding EN/PT strings from `docs/spec/ui-brief.md` section 7 (`locale === "pt"` selects Portuguese, any other value English), template interpolation, Unicode code-point character counting (`countChars`), locale-aware usage line formatting (`formatUsage`), and link scheme guard (`safeHref`).
+- `apps/web/lib/turnstile.ts`: added `localStorage` helpers under `crosscheck.visitor_token` (never cookies) and a single-load explicit Turnstile script loader (`https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`).
+- `apps/web/components/source-card.tsx`: added the `SourceCard` component (`data-testid="source-card"`) rendering source number, title, page, italic quoted excerpt with left border rule and 3-line clamping with `source.more` toggle, optional revision (omitted when `null`), exact `Open PDF` link in a new tab, and jump highlight ring.
+- `apps/web/components/embed-chat.tsx`: added the full-viewport `EmbedChat` panel (`data-testid="panel"`) implementing Turnstile + `POST /v1/visitors` visitor-token acquisition, single-retry `401` refresh (clearing the stored token and `conversation_id`), visible Turnstile challenge in place of suggestions, suggested questions empty state, character counter and `Enter` / `Shift+Enter` textarea input with auto-focus on ready, `R-WID-06` working state (`data-testid="working"`, `role="status"`), all outcomes (`answered`, `partially_verified`, `refused_no_evidence`, `refused_unverified`, `limit_reached`, `error` / HTTP / network error with `Try again` restoring the question), `[n]` citation jump and highlight within the same turn, and `Close` / `Esc` posting `{ type: "crosscheck:close" }` to `window.parent` with `"*"`.
+- `apps/web/components/ui/{button,card,textarea}.tsx`, `apps/web/lib/utils.ts`, `apps/web/components.json`, `apps/web/postcss.config.mjs`, `apps/web/app/globals.css`, `apps/web/app/layout.tsx`: initialized Tailwind CSS v4 + shadcn/ui (`button`, `card`, `textarea`) with system-following light/dark CSS tokens (`@media (prefers-color-scheme: dark)`) verified >= 5.9:1 WCAG AA contrast, kept the system font stack (no font package, no `next/font/google`), and preserved the `/` home page status view.
+- `docker-compose.yml`, `.env.example`, `apps/web/.env.example`: wired `TURNSTILE_SITE_KEY` (dev default `1x00000000000000000000AA`) and `QUESTION_MAX_CHARS` (dev default `500`) to `web` in `docker-compose.yml` and documented them with comments in both `.env.example` files.
+- `apps/web/tests/embed-unit.spec.ts` and `apps/web/tests/embed-details.spec.ts`: added implementer unit and browser tests for `parseEmbedConfig`, `formatUsage` (PT/EN, paid non-zero cost, null tokens), `countChars`, `safeHref`, `[n]` citation highlight jump, 3-line quote clamping + `Show more`, input auto-focus + `Shift+Enter`/`Enter`, visible Turnstile challenge in place of suggestions, `POST /v1/visitors` error recovery, second-`401` stop on config and messages, unknown key `404`, and the `/` home page.
+
+**Added npm packages and licenses (`apps/web/package.json`):**
+- `tailwindcss` `4.3.5` (devDependency) — MIT
+- `@tailwindcss/postcss` `4.3.5` (devDependency) — MIT
+- `class-variance-authority` `0.7.1` — Apache-2.0
+- `clsx` `2.1.1` — MIT
+- `tailwind-merge` `3.7.3` — MIT
+- `lucide-react` `1.89.0` — ISC
+- `radix-ui` `1.8.4` — MIT
+- `tw-animate-css` `1.4.0` — MIT
+
+**Verification output.**
+- From `apps/web`: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build` (all exit 0):
+  ```
+  added 430 packages, and audited 437 packages in 1m
+  found 0 vulnerabilities
+
+  > web@0.1.0 lint
+  > eslint
+
+  > web@0.1.0 typecheck
+  > next typegen && tsc --noEmit
+  Generating route types...
+  ✓ Types generated successfully
+
+  > web@0.1.0 build
+  > next build
+  ▲ Next.js 16.5.0 (Turbopack)
+  ✓ Compiled successfully in 809ms
+  ✓ Generating static pages using 5 workers (4/4) in 205ms
+  Route (app)
+  ┌ ◐ /
+  ├ ○ /_not-found
+  └   /embed/[key]
+    └ ◐ /embed/[key]
+
+  ƒ Proxy (Middleware)
+  ```
+- From `apps/web`: `npm run test:e2e`:
+  - Plain `npm run test:e2e` inside the sandbox failed immediately during Playwright's `webServer` pre-check because the sandbox sets `HTTP_PROXY=http://127.0.0.1:61995` with empty `NO_PROXY`, causing Playwright's probe to `http://127.0.0.1:3101/ready` to hit the proxy:
+    ```
+    Error: http://127.0.0.1:3101/ready is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.
+    ```
+  - Re-running inside the sandbox with `$env:NO_PROXY = "127.0.0.1,localhost"; $env:no_proxy = "127.0.0.1,localhost"; npm run test:e2e` ran all 35 tests (all 24 acceptance tests in `proxy.spec.ts` + `embed.spec.ts` and all 11 implementer tests in `embed-unit.spec.ts` + `embed-details.spec.ts`), and all 35 passed before Playwright's `webServer` teardown hung inside the Windows sandbox (cancelled after 60s):
+    ```
+    Running 35 tests using 4 workers
+      ok  1 [chromium] › tests\embed-unit.spec.ts:27:1 › parseEmbedConfig reads valid trimmed values (6ms)
+      ...
+      ok  4 [chromium] › tests\proxy.spec.ts:5:1 › forwards /v1 requests to the API with method, path, query, headers and body (171ms)
+      ok  9 [chromium] › tests\proxy.spec.ts:23:1 › forwards GET requests without a body (45ms)
+      ok  2 [chromium] › tests\embed.spec.ts:169:1 › without a stored token, runs Turnstile, stores the visitor token and loads the config with it (1.5s)
+      ...
+      ok 31 [chromium] › tests\embed.spec.ts:510:1 › an HTTP failure shows the error state (617ms)
+      ok 32 [chromium] › tests\embed.spec.ts:521:1 › Close and Esc post crosscheck:close to the parent window (510ms)
+      ok 33 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 360 px the panel fills the frame with no horizontal scroll (610ms)
+      ok 34 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 400 px the panel fills the frame with no horizontal scroll (719ms)
+      ok 35 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 1440 px the panel fills the frame with no horizontal scroll (580ms)
+    ```
+    The reviewer should run plain `npm run test:e2e` outside the sandbox to confirm clean process exit.
+- From `apps/api`: `uv run --env-file ../../.env.test pytest tests/test_env_example.py` (exit 0):
+  ```
+  tests\test_env_example.py .                                              [100%]
+  ============================== 1 passed in 1.89s ==============================
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- `shadcn@4.24.1 init --base radix --preset nova` added `next/font/google` (`Geist`) to `app/layout.tsx` and installed `shadcn` + `cn` into `dependencies`. Both `shadcn` and `cn` (and `next/font/google`) were removed and replaced with `clsx` + `tailwind-merge` (in `lib/utils.ts`) and the system font stack so only the packages listed in spec item 11 are added.
+- Verified the standalone production server (`.next/standalone/server.js`) built without env vars: with `TURNSTILE_SITE_KEY` / `QUESTION_MAX_CHARS` missing at request time it logs `Missing required environment variable: TURNSTILE_SITE_KEY` and throws in SSR; with them set at request time it serves `/embed/<key>` and `/` cleanly. Note that with `cacheComponents: true`, Next.js streams the shell (`HTTP 200`) before the `<Suspense>`-wrapped server component throws on missing env, triggering the Next.js server error boundary.
+- No acceptance test (`proxy.spec.ts`, `embed.spec.ts`, `playwright.config.ts`, `fake-api.mjs`), `docker-compose.prod.yml`, `apps/api` code, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified.
 
 ## Review (reviewer)
