@@ -91,6 +91,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install the browser for tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests
+        run: npm run test:e2e
+
   images:
     name: Publish images
     # Only on main, and only after lint, types and tests pass.
