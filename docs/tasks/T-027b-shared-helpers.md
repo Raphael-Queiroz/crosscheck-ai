@@ -1,6 +1,6 @@
 # T-027b — One copy of each duplicated helper (audit A5)
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -83,12 +83,89 @@ No other questions or contradictions between the spec, `docs/audit-2026-12-10-ac
 ## Handoff (implementer)
 
 **What changed.**
+- `apps/api/app/redact.py` (new): added `redact_text(text: str, *secrets: str) -> str` using the exact body of the previous `app.seed._redact_text` (removes each non-empty secret, URL passwords raw and percent-decoded, and key=value libpq conninfo passwords, longest first, replacing each with `***`).
+- `apps/api/app/text.py`: added `is_valid_slug(value: object) -> bool` using the stricter `app.seed._is_valid_slug` rule (also rejecting leading/trailing whitespace), with the comment that it keeps file lookup inside the data folder.
+- `apps/api/app/seed.py`: deleted `_is_valid_slug` and `_redact_text`, removed unused `unquote` and `conninfo_to_dict` imports, imported `redact_text` from `app.redact` and `is_valid_slug` from `app.text`, and updated all call sites (`_require_slug`, download failure error formatting, and CLI error formatting).
+- `apps/api/app/ingest.py`: deleted `_vector_literal` and `_redact_url`, removed unused `Sequence`, `unquote`, and `urlsplit` imports, imported `redact_text` from `app.redact` and `_vector_literal` from `app.search`, and updated both `main` error-redaction call sites.
+- `apps/api/app/migrate.py`: deleted `_secrets_to_redact` and `_redact`, removed unused `unquote` and `urlsplit` imports, imported `redact_text` from `app.redact`, and updated `main` to call `redact_text(f"{type(exc).__name__}: {exc}", admin_url, app_password, maintenance_password)`.
+- `apps/api/app/golden_check.py`: deleted `_is_valid_slug`, imported `is_valid_slug` from `app.text`, and updated `check_golden_file` to call `is_valid_slug(slug)`.
+- `apps/api/app/eval.py`: changed only imports and call sites (`_is_valid_slug` -> `is_valid_slug` from `app.text`; `_redact_text` -> `redact_text` from `app.redact`, same arguments).
+- `apps/api/app/accent_check.py`: changed only imports and call sites (`_is_valid_slug` -> `is_valid_slug` from `app.text`; `_redact_text` -> `redact_text` from `app.redact`, same arguments).
+- `apps/api/tests/test_shared_helpers_extra_db.py` (new): implementer tests covering `redact_text` malformed URL, quoted conninfo password, and passwordless URL branches; `golden_check` rejecting document slugs with surrounding whitespace; and real-Postgres (`db` fixture) checks for `Ingestor.run_once` and `reembed_tenant` rejecting all-zero embedding vectors and `ingest.main` redacting key=value `DATABASE_URL` and `DATABASE_URL_MAINTENANCE` passwords when `reembed_tenant` fails.
 
 **Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  81 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_shared_helpers_unit.py` (exit 0):
+  ```
+  tests\test_shared_helpers_unit.py ................................       [100%]
+  ============================= 32 passed in 0.51s ==============================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_shared_helpers_unit.py tests/test_shared_helpers_extra_db.py` (exit 0):
+  ```
+  tests\test_shared_helpers_unit.py ................................       [ 80%]
+  tests\test_shared_helpers_extra_db.py ........                           [100%]
+  ============================= 40 passed in 1.53s ==============================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_seed.py .................                                     [ 80%]
+  tests\test_seed_db.py ....                                               [ 80%]
+  tests\test_seed_unit.py ..............................                   [ 83%]
+  tests\test_shared_helpers_extra_db.py ........                           [ 83%]
+  tests\test_shared_helpers_unit.py ................................       [ 86%]
+  tests\test_tenant_reads_db.py ....                                       [ 87%]
+  tests\test_tenant_reads_extra_db.py ...                                  [ 87%]
+  tests\test_threshold_default_extra_unit.py ...........                   [ 88%]
+  tests\test_threshold_default_unit.py ........................            [ 90%]
+  tests\test_transport_user_agent.py ...                                   [ 90%]
+  tests\test_verify.py ..............................                      [ 93%]
+  tests\test_verify_unit.py .....                                          [ 94%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ============ 1103 passed, 3 skipped, 1 warning in 79.63s (0:01:19) ============
+  ```
+- `git diff main --stat` and `git status -s` (exit 0; `git diff main...HEAD --stat` covers only prior commits until the orchestrator commits):
+  ```
+   apps/api/app/accent_check.py               |  12 +-
+   apps/api/app/eval.py                       |  12 +-
+   apps/api/app/golden_check.py               |  17 +--
+   apps/api/app/ingest.py                     |  42 +------
+   apps/api/app/migrate.py                    |  32 ++---
+   apps/api/app/seed.py                       |  54 ++------
+   apps/api/app/text.py                       |  14 +++
+   apps/api/tests/test_shared_helpers_unit.py | 195 +++++++++++++++++++++++++++++
+   docs/PLAN.md                               |   1 +
+   docs/tasks/T-027b-shared-helpers.md        | 103 +++++++++++++++
+   10 files changed, 349 insertions(+), 133 deletions(-)
+   M apps/api/app/accent_check.py
+   M apps/api/app/eval.py
+   M apps/api/app/golden_check.py
+   M apps/api/app/ingest.py
+   M apps/api/app/migrate.py
+   M apps/api/app/seed.py
+   M apps/api/app/text.py
+  ?? apps/api/app/redact.py
+  ?? apps/api/tests/test_shared_helpers_extra_db.py
+  ```
+  None of `app/search.py`, `app/answer.py`, `app/pipeline.py`, `app/verify.py`, `app/config.py`, `app/migrations/*`, or `eval/*` were touched.
 
 **Deviations from the spec.**
+None.
 
 **Notes.**
+- Acceptance tests (`tests/test_shared_helpers_unit.py`), `app/search.py`, `app/answer.py`, `app/pipeline.py`, `app/verify.py`, `app/config.py`, `app/migrations/*`, `eval/*`, `docs/spec/*`, `docs/decisions.md`, and `docs/PLAN.md` were not modified.
+- Existing tests: no test in `tests/test_ingest_unit.py` or any other existing test file failed after the changes (`test_vector_literal_formats_numbers_and_rejects_bad_values` imports `_vector_literal` from `app.ingest`, which now binds `app.search._vector_literal`, and asserts `ValueError` without matching the old message text), so no existing test was modified or deleted.
+- Other duplicates noticed while scanning `apps/api/app/` (out of scope, left untouched):
+  - One-line whitespace collapsing (`" ".join(text.split())`): `_single_line` in `apps/api/app/golden_check.py`, `_one_line` in `apps/api/app/eval.py`, and `_collapse_line` in `apps/api/app/providers.py`.
+  - Positive-integer validation helper `_require_positive_int` in `apps/api/app/search.py` (raises `ValueError`) and `apps/api/app/seed.py` (raises `SeedError`).
+- All 1,103 non-live tests pass (the 3 skipped tests are `tests/test_answer_live.py`). Changes remain uncommitted on `chore/T-027b-shared-helpers` for the orchestrator.
 
 ## Review (reviewer)
 

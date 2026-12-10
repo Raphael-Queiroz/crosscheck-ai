@@ -31,16 +31,16 @@ from app.providers import (
     Slot,
     _check_slot_list,
 )
+from app.redact import redact_text
 from app.seed import (
     SeedError,
-    _is_valid_slug,
     _load_clinic_documents,
     _load_manifest_documents,
     _load_tenants,
-    _redact_text,
     _write_bytes_atomic,
 )
 from app.tenancy import set_tenant
+from app.text import is_valid_slug
 
 logger = logging.getLogger(__name__)
 
@@ -582,7 +582,7 @@ def run_eval(
     limit: int | None = None,
 ) -> tuple[Path, Path]:
     """Run a tenant's golden set through the question pipeline and two judges, writing JSON + MD."""
-    if not _is_valid_slug(tenant):
+    if not is_valid_slug(tenant):
         raise EvalError(f"Invalid tenant slug: {tenant!r}")
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         raise ValueError("limit must be a positive integer")
@@ -822,7 +822,7 @@ def main(argv: list[str] | None = None) -> int:
         provider_settings = ProviderSettings()
         eval_settings = EvalSettings()
     except ValidationError as exc:
-        detail = _redact_text(_format_validation_error(exc), *secrets_to_redact)
+        detail = redact_text(_format_validation_error(exc), *secrets_to_redact)
         print(f"Invalid configuration: {detail}", file=sys.stderr)
         return 1
 
@@ -856,11 +856,11 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
         )
     except (EvalError, SeedError) as exc:
-        detail = _redact_text(_one_line(str(exc)), *secrets_to_redact)
+        detail = redact_text(_one_line(str(exc)), *secrets_to_redact)
         print(f"Evaluation failed: {detail}", file=sys.stderr)
         return 1
     except Exception as exc:
-        detail = _redact_text(_one_line(f"{type(exc).__name__}: {exc}"), *secrets_to_redact)
+        detail = redact_text(_one_line(f"{type(exc).__name__}: {exc}"), *secrets_to_redact)
         print(f"Evaluation failed: {detail}", file=sys.stderr)
         return 1
 

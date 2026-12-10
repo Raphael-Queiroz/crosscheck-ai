@@ -9,11 +9,10 @@ import shutil
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 import psycopg
 from pydantic import ValidationError
@@ -23,6 +22,8 @@ from app.files import tenant_file
 from app.logs import tenant_scope
 from app.pdf import extract_pages
 from app.providers import LimitReached, PgUsageStore, ProviderError, ProviderLayer, ProviderSettings
+from app.redact import redact_text
+from app.search import _vector_literal
 from app.tenancy import set_tenant
 
 logger = logging.getLogger(__name__)
@@ -43,20 +44,6 @@ class DocumentMeta:
 
 class _FileMissingError(Exception):
     """Raised when the document's stored PDF file cannot be found."""
-
-
-def _vector_literal(vector: Sequence[float]) -> str:
-    if not vector:
-        raise ValueError("embedding vector must not be empty")
-    values: list[str] = []
-    for item in vector:
-        if isinstance(item, bool):
-            raise ValueError("embedding vector values must be finite numbers")
-        number = float(item)
-        if not math.isfinite(number):
-            raise ValueError("embedding vector values must be finite numbers")
-        values.append(repr(number))
-    return "[" + ",".join(values) + "]"
 
 
 def _require_model_name(embedding_model: str) -> str:
@@ -382,25 +369,6 @@ def _resolve_tenant_by_slug(maintenance_conninfo: str, slug: str) -> uuid.UUID |
     return row[0] if row is not None else None
 
 
-def _redact_url(text: str, *urls: str) -> str:
-    secrets: list[str] = []
-    for url in urls:
-        if not url:
-            continue
-        secrets.append(url)
-        try:
-            parsed = urlsplit(url)
-        except ValueError:
-            parsed = None
-        if parsed and parsed.password:
-            secrets.append(parsed.password)
-            secrets.append(unquote(parsed.password))
-    redacted = text
-    for secret in sorted(set(secrets), key=len, reverse=True):
-        redacted = redacted.replace(secret, "***")
-    return redacted
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.ingest",
@@ -447,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         tenant_id = _resolve_tenant_by_slug(maintenance_url, slug)
     except Exception as exc:
-        detail = _redact_url(f"{type(exc).__name__}: {exc}", maintenance_url, app_url)
+        detail = redact_text(f"{type(exc).__name__}: {exc}", maintenance_url, app_url)
         print(f"Failed to resolve tenant: {detail}", file=sys.stderr)
         return 1
 
@@ -471,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
             provider_settings.embed_model,
         )
     except Exception as exc:
-        detail = _redact_url(f"{type(exc).__name__}: {exc}", maintenance_url, app_url)
+        detail = redact_text(f"{type(exc).__name__}: {exc}", maintenance_url, app_url)
         print(f"Re-embedding failed: {detail}", file=sys.stderr)
         return 1
 

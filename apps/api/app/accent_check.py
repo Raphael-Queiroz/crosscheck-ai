@@ -35,9 +35,11 @@ from app.providers import (
     ProviderLayer,
     ProviderSettings,
 )
+from app.redact import redact_text
 from app.search import lacks_evidence, search
-from app.seed import SeedError, _is_valid_slug, _redact_text, _write_bytes_atomic
+from app.seed import SeedError, _write_bytes_atomic
 from app.tenancy import set_tenant
+from app.text import is_valid_slug
 
 logger = logging.getLogger(__name__)
 
@@ -295,7 +297,7 @@ def run_accent_check(
     sleep: Callable[[float], Any] = time.sleep,
 ) -> tuple[Path, Path]:
     """Compare retrieval with and without accents for every item in a golden set."""
-    if not _is_valid_slug(tenant):
+    if not is_valid_slug(tenant):
         raise AccentCheckError(f"Invalid tenant slug: {tenant!r}")
     _validate_flag_values(max_paid_usd, interval_seconds)
 
@@ -502,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings()
         provider_settings = ProviderSettings()
     except ValidationError as exc:
-        detail = _redact_text(_format_validation_error(exc), *secrets_to_redact)
+        detail = redact_text(_format_validation_error(exc), *secrets_to_redact)
         print(f"Invalid configuration: {detail}", file=sys.stderr)
         return 1
 
@@ -535,11 +537,11 @@ def main(argv: list[str] | None = None) -> int:
             interval_seconds=args.interval_seconds,
         )
     except (AccentCheckError, EvalError, SeedError, LimitReached, ProviderError) as exc:
-        detail = _redact_text(_one_line(str(exc) or type(exc).__name__), *secrets_to_redact)
+        detail = redact_text(_one_line(str(exc) or type(exc).__name__), *secrets_to_redact)
         print(f"Accent check failed: {detail}", file=sys.stderr)
         return 1
     except Exception as exc:
-        detail = _redact_text(_one_line(f"{type(exc).__name__}: {exc}"), *secrets_to_redact)
+        detail = redact_text(_one_line(f"{type(exc).__name__}: {exc}"), *secrets_to_redact)
         print(f"Accent check failed: {detail}", file=sys.stderr)
         return 1
 

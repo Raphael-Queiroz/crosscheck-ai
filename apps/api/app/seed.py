@@ -14,12 +14,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 import psycopg
 import yaml
-from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from pypdf import PdfReader
@@ -40,7 +39,9 @@ from app.providers import (
     ProviderLayer,
     ProviderSettings,
 )
+from app.redact import redact_text
 from app.tenancy import set_tenant
+from app.text import is_valid_slug
 
 # Clinic PDF layout constants fixed by D-027 point 3.
 PAGE_WIDTH = 612  # US Letter, points
@@ -151,21 +152,8 @@ class _PreparedTenant:
 # --- Validation and YAML loading ------------------------------------------------------------
 
 
-def _is_valid_slug(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(value.strip())
-        and value == value.strip()
-        and "/" not in value
-        and "\\" not in value
-        and ":" not in value
-        and "\x00" not in value
-        and value not in {".", ".."}
-    )
-
-
 def _require_slug(value: object, label: str) -> str:
-    if not _is_valid_slug(value):
+    if not is_valid_slug(value):
         raise SeedError(f"{label}: 'slug' must be a valid non-empty string")
     return value  # type: ignore[return-value]
 
@@ -684,7 +672,7 @@ def _prepare_seed(
                 except Exception as exc:
                     raise SeedError(
                         f"{spec.slug}: download failed ({type(exc).__name__}: "
-                        f"{_redact_text(str(exc), spec.url)})"
+                        f"{redact_text(str(exc), spec.url)})"
                     ) from exc
 
                 if not dest.is_file():
@@ -1038,32 +1026,6 @@ def run_seed(
 # --- CLI (`python -m app.seed`) -------------------------------------------------------------
 
 
-def _redact_text(text: str, *secrets: str) -> str:
-    tokens: list[str] = []
-    for item in secrets:
-        if not item:
-            continue
-        tokens.append(item)
-        try:
-            parsed = urlsplit(item)
-        except ValueError:
-            parsed = None
-        if parsed and parsed.password:
-            tokens.append(parsed.password)
-            tokens.append(unquote(parsed.password))
-        try:
-            params = conninfo_to_dict(item)
-        except psycopg.ProgrammingError:
-            params = {}
-        password = params.get("password")
-        if isinstance(password, str) and password:
-            tokens.append(password)
-    redacted = text
-    for token in sorted(set(tokens), key=len, reverse=True):
-        redacted = redacted.replace(token, "***")
-    return redacted
-
-
 def _parse_price_in(environ: dict[str, str] | os._Environ[str]) -> float:
     raw = environ.get("EMBED_PAID_PRICE_IN")
     if raw is None or not raw.strip():
@@ -1188,7 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         provider_settings = ProviderSettings()
     except ValidationError as exc:
-        detail = _redact_text(str(exc), *secrets_to_redact)
+        detail = redact_text(str(exc), *secrets_to_redact)
         print(f"Invalid provider configuration: {detail}", file=sys.stderr)
         return 1
 
@@ -1213,11 +1175,11 @@ def main(argv: list[str] | None = None) -> int:
             retry_failed=args.retry_failed,
         )
     except SeedError as exc:
-        detail = _redact_text(str(exc), *secrets_to_redact)
+        detail = redact_text(str(exc), *secrets_to_redact)
         print(f"Seed failed: {detail}", file=sys.stderr)
         return 1
     except Exception as exc:
-        detail = _redact_text(f"{type(exc).__name__}: {exc}", *secrets_to_redact)
+        detail = redact_text(f"{type(exc).__name__}: {exc}", *secrets_to_redact)
         print(f"Seed failed: {detail}", file=sys.stderr)
         return 1
 
