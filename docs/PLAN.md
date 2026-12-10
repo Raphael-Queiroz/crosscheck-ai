@@ -62,7 +62,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
 | T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 | T-029b | Evidence threshold defaults to 0.60, `-1` turns it off (audit A1, D-033) | R-RET-03 | no | done | 0 |
-| T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | ready-for-review | 0 |
+| T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | approved | 0 |
 
 Input from T-003 for T-020: `pypdf` stays (D-006 confirmed). It reads the whole FAA-H-8083-30 (698 pages) in about 35 s, over `SBX_PARSE_TIMEOUT_SECONDS` (20 s); 40 pages take under 5 s. The parse timeout applies to trial uploads (R-SBX-06), not to `seed` (R-ING-06), or the showcase handbook will not ingest.
 

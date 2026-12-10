@@ -1,6 +1,6 @@
 # T-021b — A paid call with no answer keeps its reservation (audit A3)
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
@@ -168,13 +168,32 @@ None.
 
 ## Review (reviewer)
 
+Reviewed on 2026-12-10 in a new session, from `git diff main...HEAD` (commits `6689f49`, `b994845`, `f227660`).
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-LLM-03` | pass / fail | file:line or command output |
+| `R-LLM-03` (D-034) | pass | Answers: `apps/api/app/providers.py:616-620`, the `TransportError` branch of `_attempt` no longer calls `release()`; it keeps the warning, the rest for `LLM_SLOT_COOLDOWN_SECONDS` and `FAILURE`. `release()` is now called only after an HTTP status (429 `:625`, 5xx `:630`, other non-200 `:634`). Embeddings: `_embed_call` raises `_Unavailable(detail, no_answer=True)` only on `TransportError` (`:785-790`); HTTP 429/5xx stay `no_answer=False` (`:794`); `_paid_embed` releases only when `reserved and not error.no_answer` (`:761-762`); `_EmbedFailure` paths are unchanged. `embed_query` still falls back from the free key on both (`:717`). Reservations are taken through `_reserve` against the cap before every paid call (`:599-601`, `:742-743`), so a kept reservation can make the cap reached early but never passed. |
+| D-034 scope (spec items 1-6) | pass | No change to `UsageStore`, `PgUsageStore`, `urllib_transport`, caps, prices or configuration keys (`git diff main...HEAD --stat`: only `providers.py`, tests and docs). `_Unavailable`'s docstring and the module docstring updated (`:1`, `:288`). |
 
-**Commands run by the reviewer.** With the tail of the output.
+**Attack and edge cases (spec check items 1-6).** Each answer in the Spec section is reflected in the code: no cooldown added to `_paid_embed` (item 1, recorded in `docs/PLAN.md` for T-033/T-041); `CHARS_PER_TOKEN` unchanged (item 2); a single `_Unavailable` with a `no_answer` flag, `embed_query` untouched (item 3); `urllib_transport` unchanged, so any non-`TransportError` exception from the transport propagates without a release (fail closed, item 4); `Generation.cost_usd` unchanged (item 5); implementer tests use the `db` fixture, and the concurrency tests use `threading.Barrier` and `join()`, no sleeps (item 6).
+
+Searched for a path where paid spend passes the cap or a reservation is given back without an HTTP answer: every `adjust_paid(-reserved, ...)` in `app/` (`:606`, `:762`, `:770`) runs only after a response with an HTTP status; none found.
+
+**Commands run by the reviewer.** From `apps/api`.
+
+- `uv run --env-file ../../.env.test pytest tests/test_no_answer_reservation.py tests/test_no_answer_reservation_db.py tests/test_no_answer_reservation_extra_unit.py tests/test_providers_unit.py tests/test_providers.py tests/test_embedding_charges.py`:
+  ```
+  ============================= 184 passed in 1.84s =============================
+  ```
+- Same tests with `main`'s `app/providers.py` checked out, then restored (`git status` clean afterwards): `27 failed, 157 passed`. The 27 are the 12 acceptance tests and the 15 implementer tests that assert a kept reservation; every HTTP-release guard passes on both.
+- `uv run ruff check .`: `All checks passed!`; `uv run ruff format --check .`: `76 files already formatted`.
+- Acceptance tests untouched by the implementer: `git diff 6689f49 HEAD --stat -- apps/api/tests/test_no_answer_reservation.py apps/api/tests/test_providers_unit.py` is empty.
+- Full suite: not rerun (`CLAUDE.md`, Reviewing); the Handoff shows `1046 passed, 3 skipped`. CI is the independent check.
+
+**What the diff should not contain.** No unrelated changes, no secrets, no new dependency, no hard-coded limit (the tests derive caps from a measured reservation). The new tests do not read environment files or open network connections: `urlopen` is monkeypatched in `test_no_answer_reservation_extra_unit.py`, the keys come from the fake `ENV` of `tests/test_providers.py`, and the database tests connect only through the `db` fixture.
 
 **Findings.**
-- `blocker` / `major` / `minor` — description, file:line
+- `minor` — The module docstring now reads "architecture 7" instead of "architecture section 7" (`apps/api/app/providers.py:1`), shortened to fit the line length. Cosmetic.
+- `minor` — The Handoff Notes say `docs/PLAN.md` was not modified and the changes are unstaged; both describe AGY's run, before the orchestrator committed the status change in `f227660`. No action.
 
-**Verdict.** approved | changes-requested
+**Verdict.** approved
