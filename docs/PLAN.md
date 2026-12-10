@@ -120,6 +120,7 @@ Paid spending in M2 (owner cap: US$ 1.00 for the whole milestone, seed indexing 
 | 2026-12-09 | T-027 | Paid seed with `--retry-failed`: 8 documents ready, 5,036 chunks (estimate US$ 0.1622; recorded by the counter) | 0.1623 | 0.1698 |
 | 2026-12-09 | T-029 | Baseline evaluation, aviation (50 items): `judge-gemini` and 22 answers on `paid-gemini` while the free slots rested (estimate: typical US$ 0.05 for both tenants, worst US$ 0.17) | 0.0337 | 0.2035 |
 | 2026-12-09 | T-029 | Baseline evaluation, clinic (50 items, 20 s interval): `judge-gemini` only, no paid answers | 0.0110 | 0.2145 |
+| 2026-12-10 | T-029 | Baseline evaluation, aviation rerun (50 items, 20 s interval, new judge rule): `judge-gemini` only, no paid answers | 0.0151 | 0.2296 |
 
 ## M3 — Experience
 
