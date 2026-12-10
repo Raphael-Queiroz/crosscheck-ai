@@ -1,6 +1,6 @@
 # T-029a — Accent check: search with and without accents
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -128,12 +128,37 @@ The implementer adds database tests (the `db` fixture and a stub embedder, as in
 
 ## Review (reviewer)
 
-| Requirement | Result | Evidence |
-|---|---|---|
-| `R-RET-01` / `R-RET-03` measured, unchanged | | |
+Reviewed from `git diff main...HEAD` (head `dfa2a01`), not from the Handoff text.
 
-**Commands run by the reviewer.**
+| Requirement / point | Result | Evidence |
+|---|---|---|
+| `R-RET-01` / `R-RET-03` measured, unchanged | pass | Diff touches only `app/accent_check.py`, three test files, `AGENTS.md`, `docs/PLAN.md` and this file. `app/search.py`, `app/pipeline.py`, `app/eval.py`, migrations, prompts, `pyproject.toml`, `uv.lock` untouched. No new configuration key; the only numbers in code are flag bounds (`> 0`, `>= 0`). |
+| 1. `strip_accents` | pass | `accent_check.py:64-68`: NFD, drop `combining != 0`, NFC. Acceptance test passes. |
+| 2. `reference_rank` | pass | `accent_check.py:71-88`: unknown slug raises `ValueError`, 1-based first match on `(title, page)`, else `None`. |
+| 3. Same search as `answer_question`, one embedding without accents | pass | `accent_check.py:350-359` calls `search` with the same `query`, `query_vector`, `embedding_model`, `top_k`, `candidates`, `rrf_k` as `pipeline.py:87-96`; `below_threshold` uses `lacks_evidence` as `pipeline.py:106`, `null` when the threshold is unset. Connection on `settings.database_url` with `resolve_tenant`, `set_tenant`, `tenant_scope`, as `eval.run_eval`. Plain questions reuse the result (`accent_check.py:384-387`); `test_unaccented_question_embeds_once_and_pauses_only_between_calls` asserts 5 calls for 3 items. |
+| 4. Paid cap | pass | `accent_check.py:334` checks `paid_cost_usd >= cap_usd` before each call, before the pause; only `key == "paid"` is summed (`:347`). Files are written only after the loop. `test_paid_cap_stops_before_next_call_with_no_file_and_allows_final_call_overshoot` covers the stop (2 calls, no directory), the final-call overshoot (files written) and free calls not counting. |
+| `LimitReached` / `ProviderError` | pass | Not caught in `run_accent_check`, so they abort before any write; `main` prints one redacted line and returns 1 (`:537-540`). `test_provider_errors_abort_immediately_with_no_result_files` and the `main` end-to-end test (secret not in stderr). |
+| 5. Pacing | pass | `accent_check.py:338-339` sleeps only between calls; tested (`pauses == [1.5]*4`). |
+| 6. JSON and Markdown | pass | Meta has every required field (`:410-426`). Summary table has every required row (`:212-231`). Diff table lists only answerable rank changes and any `below_threshold` flip (`_item_changed`, `:91-96`); the transitions test covers worse, better, lost, found, flips on both item kinds and a similarity-only shift that is not listed. |
+| 7. CLI | pass | Both flags required (argparse exit 2, acceptance test); `_validate_flag_values` runs before `_load_tenant_config` and `Settings()` (`:472-476`); rejects `0`, negatives, `nan`, `inf`. Config errors, unknown tenant and missing golden file print one line and return 1. `AGENTS.md` section 8 row added. |
+| Writes nothing else to the database | pass | `run_accent_check` only reads; usage rows come from `ProviderLayer`/`PgUsageStore` as in `eval.main`. The transitions test checks for no DB writes. |
+| Environment files / network | pass | `os.environ.get` calls (`:493-499`, `:514`) only collect values for redaction, the same list as `eval.main`. No other env-file read, socket, HTTP client or subprocess in the module or tests; the `main` end-to-end test uses `StubTransport` and `monkeypatch.setenv` with fake values, and `REPO_ROOT` is patched to `tmp_path`. Database tests write only to the throwaway database the `db` fixture creates; they insert their own tenants and delete them, and the `usage_counter` cleanup follows `test_eval_runner_db.py` and `test_providers_db.py`. |
+
+**Commands run by the reviewer.** From `apps/api`:
+```
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+69 files already formatted
+uv run --env-file ../../.env.test pytest tests/test_accent_check_unit.py tests/test_accent_check_extra_unit.py tests/test_accent_check_db.py
+======================== 19 passed, 1 warning in 2.59s ========================
+```
+Full suite not rerun (CLAUDE.md): the Handoff shows 971 passed, 3 skipped, 2 failed in `tests/test_transport_user_agent.py`, a file this diff does not touch; the failures come from the sandbox's loopback proxy (`400 Direct IP access is not allowed`). CI is the check for the whole suite. The real command was not run; the orchestrator runs it after approval.
 
 **Findings.**
+- minor: `run_accent_check` (`accent_check.py:304-314`) checks source slugs again, as `reference_rank` already does, and raises a bare `ValueError` there, so the CLI prints `Accent check failed: ValueError: Unknown source document_slug ...`. The early check is useful (it fails before any paid call). Only the wording differs from the other errors.
+- minor (accepted deviation): `meta` also records `max_paid_usd` and `interval_seconds`. This adds two keys, removes nothing and makes each result file record the settings it ran with. Accepted.
 
-**Verdict.**
+No blocker, no major.
+
+**Verdict.** approved.
