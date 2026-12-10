@@ -1,6 +1,6 @@
 # T-028b — A failed evaluation run keeps its finished items (audit A4)
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -70,13 +70,68 @@ No questions.
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/eval.py`:
+  - Updated `render_markdown` so when `meta.get("complete") is False`, the title appends ` — incomplete` and the header adds `- **Incomplete run:** <items> of <items_planned> items finished; stopped by <error>.` right after `Items` (and after `Item interval` when present). Output when `complete` is `True` or missing is unchanged.
+  - Added `_write_report` to serialize and atomically write a report's `.json` and `.md` files with `_write_bytes_atomic`.
+  - Updated `run_eval` to add `"complete": True` to complete report `meta`, record each item's answer model in `answer_models` only after `score_item` succeeds so partial `meta.answer_models` reflects finished items only, and wrap the database session and item loop in `try ... except BaseException as exc:`: when at least one item finished, it builds and writes `<date>-<tenant>-partial.json` and `.md` with `complete: False`, `items` (finished count), `items_planned` (planned count after `limit`), and `error` (`type(exc).__name__` only), logs one `WARNING` on `app.eval` inside `tenant_scope(tenant_id)` naming the partial JSON path and counts, or logs only the write-error type name if writing fails, and always re-raises the original exception unchanged.
+- `AGENTS.md`:
+  - Section 8 (`eval run` row): appended "; a run that fails after some items writes them to `<date>-<tenant>-partial.json` and `.md` instead" after "`eval/results/<date>-<tenant>.json` and `.md`".
+- `apps/api/tests/test_eval_partial_extra_db.py` (new, real test Postgres via `db` fixture + one pure unit test):
+  - Covers judge failure (verifying original exception object identity, `answer_models` excluding the unfinished item's slot, exact partial `meta` keys, Markdown placement after `Item interval`, and JSON `WARNING` log with `tenant_id` and no leaked exception/question/answer text), `score_item` failure, real Postgres backend termination via `pg_terminate_backend` both mid-run and during the final judge call before connection exit, a later partial run replacing an earlier partial file and a later complete run keeping it intact (with no `items_planned`/`error` on complete `meta`), partial write failures on the 1st or 2nd `_write_bytes_atomic` call logging only the write-error type name without hiding the original exception, pre-loop errors writing nothing, `main` CLI end-to-end keeping the partial result on failure while redacting secrets, and `render_markdown` line placement with/without `item_interval_seconds` and with `limit`.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  78 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_eval_partial.py tests/test_eval.py tests/test_eval_db.py tests/test_eval_runner_db.py tests/test_eval_unit.py` (exit 0):
+  ```
+  tests\test_eval_partial.py .......                                       [ 12%]
+  tests\test_eval.py .............                                         [ 37%]
+  tests\test_eval_db.py ..                                                 [ 40%]
+  tests\test_eval_runner_db.py ..........                                  [ 59%]
+  tests\test_eval_unit.py ......................                           [100%]
+  ======================== 54 passed, 1 warning in 3.34s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_eval_partial.py tests/test_eval_partial_extra_db.py tests/test_eval.py tests/test_eval_db.py tests/test_eval_runner_db.py tests/test_eval_unit.py` (exit 0):
+  ```
+  tests\test_eval_partial.py .......                                       [ 10%]
+  tests\test_eval_partial_extra_db.py ..........                           [ 26%]
+  tests\test_eval.py .............                                         [ 46%]
+  tests\test_eval_db.py ..                                                 [ 50%]
+  tests\test_eval_runner_db.py ..........                                  [ 65%]
+  tests\test_eval_unit.py ......................                           [100%]
+  ======================== 64 passed, 1 warning in 4.37s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_eval.py .............                                         [ 20%]
+  tests\test_eval_db.py ..                                                 [ 20%]
+  tests\test_eval_partial.py .......                                       [ 21%]
+  tests\test_eval_partial_extra_db.py ..........                           [ 22%]
+  tests\test_eval_runner_db.py ..........                                  [ 22%]
+  tests\test_eval_unit.py ......................                           [ 25%]
+  ...
+  tests\test_transport_user_agent.py ...                                   [ 90%]
+  tests\test_verify.py ..............................                      [ 93%]
+  tests\test_verify_unit.py .....                                          [ 93%]
+  tests\test_visitors.py ................................................. [ 98%]
+  .................                                                        [100%]
+  ============ 1063 passed, 3 skipped, 1 warning in 75.00s (0:01:14) ============
+  ```
 
-**Deviations from the spec.** Or `None`.
+**Deviations from the spec.**
+None.
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+**Notes.**
+- Acceptance tests (`tests/test_eval_partial.py`, `tests/test_eval.py`, `tests/test_eval_db.py`, `tests/test_eval_runner_db.py`, `tests/test_eval_unit.py`), `app.eval.main`, `docs/spec/*`, `docs/decisions.md`, `docs/PLAN.md`, `eval/results/*`, and `docker-compose.prod.yml` were not modified.
+- `answer_models.add(...)` was moved after `score_item(...)` inside `run_eval` so that an item failing during judging or scoring does not leak its answer slot into the partial report's `meta.answer_models`.
+- All 1,063 non-live tests pass (the 3 skipped tests are `tests/test_answer_live.py`). Changes remain unstaged on `fix/T-028b-partial-eval-result` for the orchestrator.
 
 ## Review (reviewer)
 
