@@ -4,13 +4,15 @@
 
 **Verification.** The orchestrator checked every finding against the code on `docs/T-029-baseline` at `9f38044`. All 10 facts hold. No test or command was run. Four conclusions or proposed fixes of the audit were corrected; the corrections are in the items below.
 
-**When.** Work starts on 2026-12-11 (owner). Each item goes through the task loop of `AGENTS.md`, section 3: task file, failing acceptance tests, AGY spec check, AGY implementation, review, pull request.
+**When.** Work started on 2026-12-10 (owner, same day; first planned for 2026-12-11). Each item goes through the task loop of `AGENTS.md`, section 3: task file, failing acceptance tests, AGY spec check, AGY implementation, review, pull request.
 
 **Paid spend expected.** US$ 0. Every test uses fakes or the local test Postgres.
 
-## 1. Owner decisions needed before work starts
+## 1. Owner decisions
 
-| # | Decision | Recommendation |
+The owner accepted all five recommendations on 2026-12-10. Decisions 1 and 2 are written to `docs/decisions.md` by the task that implements each (T-029b and T-021b).
+
+| # | Decision | Recommendation (accepted) |
 |---|---|---|
 | 1 | Item A1: does an empty `RETRIEVAL_MIN_SIMILARITY` mean the default 0.60, and no longer "threshold off"? | Yes. `-1` turns the threshold off. New entry in `docs/decisions.md` that names D-025 point 1 and D-030. |
 | 2 | Item A3: does a paid call that got no answer keep its reservation? | Yes, for every no-answer case, not only timeouts. The cap can then be reached early but never passed. New entry that names D-021. This changes a spending-cap rule (owner gate). |
@@ -31,7 +33,9 @@
 | A7 | 1 (compose half) and 4: production compose and deploy health check | inside T-050 | — | M5, owner gate |
 | A8 | 10: `chunk_document` is used only by tests | none | — | writer's call, next task that touches `app/chunking.py` |
 
-Order: A2 before the others because it is tenant isolation. One task per session.
+Order: A2 before the others because it is tenant isolation. One task per session. The dates in the table were the first plan; the order stands.
+
+AGY's test runs (owner, 2026-12-10): since T-025 the only failures inside AGY's sandbox were the two tests of `tests/test_transport_user_agent.py`, refused by the sandbox proxy (`400 Direct IP access is not allowed`), not by a missing permission. `.env.test` now sets `NO_PROXY=127.0.0.1,localhost`; AGY's permissions are unchanged.
 
 ## 3. Items in detail
 
