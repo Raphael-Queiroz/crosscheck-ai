@@ -1,6 +1,6 @@
 # T-026b — Tenant reads name the resolved tenant id
 
-- **Status:** in-progress
+- **Status:** in-progress (spec check closed; next: implementation)
 - **Milestone:** M2
 - **Critical:** yes
 - **Implementer:** AGY
@@ -22,35 +22,74 @@
 - `docs/spec/architecture.md`, sections 4 (database roles) and 6 (API routes).
 - `apps/api/app/main.py`: `tenant_connection`, `assistant_config`, `create_message`.
 - `apps/api/app/eval.py`: `run_eval`, the `SELECT llm_profile FROM tenant` read.
+- `apps/api/app/main.py`: `document_file`; `apps/api/app/files.py`: `tenant_file`.
 - `apps/api/app/migrations/0002_row_level_security.sql`: `resolve_tenant`.
 
 **What to build.**
 1. `apps/api/app/main.py:214` (`assistant_config`) and `apps/api/app/main.py:236` (`create_message`) read the tenant row with `WHERE id = %s`, bound to the id that `resolve_tenant` returned in `tenant_connection`. The routes get that id from the dependency; `resolve_tenant` runs once per request, as today. How the dependency hands the id over (a second value, a small object, a separate dependency) is the implementer's choice, as long as the order of checks stays the same: visitor token, then key, then question validation (`tests/test_messages_db.py::test_auth_and_key_and_question_validation_order`).
 2. `apps/api/app/eval.py:577` (`run_eval`) reads `llm_profile` with `WHERE id = %s`, bound to the `tenant_id` it resolved a few lines above.
-3. Behavior under the `app` role does not change: same responses, same `404` when the tenant row is not found after `resolve_tenant` (deleted in between), same `EvalError` message in `eval run`.
-4. The comment "Row-level security leaves exactly the resolved tenant visible." above each read is removed or replaced; row-level security stays the second barrier, not the only one.
-5. No new configuration key, migration or dependency.
+3. `document_file` (`apps/api/app/main.py`, the `SELECT document.file_path` query) adds `AND document.tenant_id = %s`, bound to the tenant id of the signed token, so a link signed for tenant A never reads a document row of tenant B, and the warning `document file_path outside its tenant folder` cannot fire for another tenant's document (answer to spec check item 3). The tenant join and its `expires_at` check stay.
+4. Behavior under the `app` role does not change: same responses, same `404` when the tenant row is not found after `resolve_tenant` (deleted in between), same `EvalError` message in `eval run`.
+5. The comment "Row-level security leaves exactly the resolved tenant visible." above each read is removed or replaced; row-level security stays the second barrier, not the only one. The same goes for the comment above the `document_file` query.
+6. In `create_message` and `run_eval`, enter `tenant_scope(tenant_id)` before the tenant read, now that the id is known before it; `assistant_config` also reads inside `tenant_scope`. `tenant_scope` stays in the route handlers and `run_eval`, not inside the `tenant_connection` dependency (answer to spec check item 1).
+7. No new configuration key, migration or dependency.
 
 **Acceptance tests.** In `apps/api/tests/test_tenant_reads_db.py`, committed by the writer. They connect as the superuser of the test database (`db.admin`), which bypasses row-level security even with `FORCE`; each test uses two tenants, so one "first row" cannot satisfy both. Before the change they fail on an assertion that shows the other tenant's data.
 - `test_assistant_config_answers_with_the_tenant_of_the_key` — `GET /v1/assistants/{key}` returns the name, locale, suggested questions and notices of the key's tenant, for two keys.
 - `test_messages_route_stores_and_answers_under_the_tenant_of_the_key` — `POST /v1/assistants/{key}/messages` stores the conversation and both messages under the key's tenant and answers in that tenant's default locale, for two keys.
 - `test_eval_run_uses_the_llm_profile_of_the_key_tenant` — `run_eval` passes the slots of the key tenant's `llm_profile` to the answer model (a profile gives its slots; no profile gives `None`), for two keys.
+- `test_file_link_signed_for_one_tenant_does_not_reach_a_document_of_another` — a file link signed for tenant A that names a ready document of tenant B gets `404` and logs no warning (added after the spec check, item 3).
 
 **Verification.** From `apps/api`:
-- `uv run --env-file ../../.env.test pytest tests/test_tenant_reads_db.py` — 3 passed.
+- `uv run --env-file ../../.env.test pytest tests/test_tenant_reads_db.py` — 4 passed.
 - `uv run --env-file ../../.env.test pytest` — whole suite, no failure.
 - `uv run ruff check .` and `uv run ruff format --check .` — clean.
 
 **Out of scope.**
 - `docker-compose.prod.yml` and the deploy health check (item A7, in T-050).
-- The document file route (`apps/api/app/main.py`, `document_file`). It already reads with the document id and the tenant id from the signed token bounds the file to `<DATA_DIR>/<tenant id>` (`tenant_file`), so with a bypass role a link signed for tenant A and pointing at a document of tenant B still gets `404`; a test could fail there only with a document row whose `file_path` points into another tenant's folder.
+- An `expires_at` re-check in the `WHERE id = %s` reads, and the window between `resolve_tenant` and the tenant read (spec check item 4). `resolve_tenant` already refuses an expired tenant; a concurrent change of `expires_at` or `public_key` inside that window is not handled, as today under row-level security.
+- A NUL character in the public key of the path (spec check item 5): pre-existing `500` from `resolve_tenant`; recorded in `docs/PLAN.md` for T-040, with the NUL and lone-surrogate checks of the question.
 - Reads by slug in `app/ingest.py` and `app/seed.py` (maintenance role, named by slug on purpose).
 - The open minors listed in `docs/PLAN.md` for `app/eval.py` (audit plan, decision 4).
 - Any change to row-level security, roles or migrations.
 
+**Answers to the spec check (writer, 2026-12-10).**
+1. Move `tenant_scope` above the tenant read; see What to build, point 6.
+2. `WHERE id = %s` alone; no `expires_at` re-check and no change to how `key` is handled (Out of scope).
+3. Taken: What to build, point 3, and a fourth acceptance test.
+4. Not handled in this task (Out of scope).
+5. Not handled in this task; recorded for T-040 (Out of scope).
+6. Agreed: one object from `tenant_connection` holding the connection and the tenant id, one connection and one `resolve_tenant` per request.
+7. Add the first bullet (two tenants with distinct chunks and profiles under `db.admin`) and the expired-sandbox bullet as implementer tests on the `db` fixture. Skip the concurrent-deletion race unless it can be built without a fake database or patching psycopg; the single `resolve_tenant` call is a review check, no test needed.
+
 ## Spec check (implementer, before any code)
 
-Questions and contradictions, or `No questions`. This task is `Critical: yes`: also list the attack and edge cases the spec does not cover.
+**Contradictions and questions.**
+
+No contradictions between the spec, `docs/spec/architecture.md`, `docs/audit-2026-12-10-action-plan.md` (item A2), and the committed acceptance tests (`apps/api/tests/test_tenant_reads_db.py`). Every other query on tenant-scoped tables in `apps/api/app/main.py` (`conversation` lookup/inserts, `message` inserts), `apps/api/app/search.py` (`chunk` and `document` in every CTE and final join), and `apps/api/app/accent_check.py` (delegates to `search`, no direct `tenant` read) already binds `tenant_id` explicitly, except `document_file` noted below.
+
+Two small clarifications before implementation:
+
+1. **`tenant_scope(tenant_id)` around the `tenant` read (`R-OPS-02`).** In `create_message` (`apps/api/app/main.py:236-241`), `with tenant_scope(tenant_id):` currently starts *after* reading `tenant` only because `tenant_id` was previously read from that row; `assistant_config` (`:212-223`) does not enter `tenant_scope`, and `run_eval` (`apps/api/app/eval.py:577-582`) enters `tenant_scope` after reading `llm_profile`. Now that `tenant_id` is available from `tenant_connection` (and at `eval.py:573`), should `with tenant_scope(tenant_id):` stay where it is today, or move above the `SELECT ... FROM tenant WHERE id = %s` read in `create_message` (and optionally `assistant_config` / `run_eval`) so any unexpected DB error during that read also carries `tenant_id` (matching `document_file` at `main.py:370`)? *(Note: `tenant_scope` should stay in the route handlers, not inside the sync `yield` dependency `tenant_connection`, to avoid FastAPI/AnyIO threadpool `ContextVar` cleanup issues.)*
+2. **Keep `WHERE id = %s` exact vs. re-checking `expires_at` / rejecting NUL in `key`.** See items 4 and 5 below; please confirm whether `WHERE id = %s` alone and existing `key` handling stay unchanged (strictly preserving `app`-role behavior per Spec point 3).
+
+**Attack and edge cases not covered by the spec (`Critical: yes`).**
+
+3. **`document_file` (`apps/api/app/main.py:375-391`, currently Out of scope) leaks a bypass-RLS log/status discrepancy and checks the wrong tenant's `expires_at`.** The route runs `SELECT document.file_path FROM document JOIN tenant ON tenant.id = document.tenant_id WHERE document.id = %s AND document.status = 'ready' AND (tenant.expires_at IS NULL OR tenant.expires_at > now())` with `# Row-level security limits both tables to the signed tenant.` and no `AND document.tenant_id = %s`. Under a bypass-RLS role, if a link signed for `(tenant_A, doc_B)` targets a `ready` document of an active `tenant_B`:
+   - the SQL joins and checks `tenant_B.expires_at` rather than `tenant_A.expires_at` (succeeding at the DB layer even when `tenant_A` is expired or deleted);
+   - `tenant_file` (`:388-391`) rejects the mismatched folder with `404`, **but** emits `WARNING: document file_path outside its tenant folder: <doc_B>`, which does not fire if `doc_B` is missing, not `ready`, or `tenant_B` is expired (diverging from `app`-role behavior, which returns `404` silently at `:386`, and creating a server-log existence/status signal across tenants);
+   - if `doc_B.file_path` were ever corrupted to point inside `<DATA_DIR>/<tenant_A>`, it would also bypass `tenant_A`'s expiry check.
+   Adding `AND document.tenant_id = %s` (binding `(document_id, tenant_id)`) is a one-line fix that removes the last RLS-only query in `main.py`. Please confirm whether `document_file` stays out of scope as written or should take that clause here.
+4. **TOCTOU window between `resolve_tenant(key)` and `SELECT ... FROM tenant WHERE id = %s` under `READ COMMITTED`.** In both `main.py` (`tenant_connection` -> route read) and `eval.py:572-577`, statement 1 (`resolve_tenant`) and statement 3 (`SELECT ... FROM tenant WHERE id = %s`) each take a fresh `READ COMMITTED` snapshot:
+   - *Concurrent deletion:* previously, under a bypass-RLS role, deleting the resolved tenant between statements 1 and 3 silently returned another tenant's row; `WHERE id = %s` closes this and returns `404` / `EvalError` consistently with `app` role.
+   - *Concurrent expiry shortening or `public_key` rotation:* natural clock passage cannot trigger this within one transaction because `now()` is `transaction_timestamp()`, but a concurrent `UPDATE tenant SET expires_at = ...` (or `public_key = ...`) between statements 1 and 3 is not re-checked by `WHERE id = %s` alone (matching current RLS `tenant_isolation`, which only checks `id = current_tenant_id()`). Confirm `WHERE id = %s` alone is intended rather than adding `AND (expires_at IS NULL OR expires_at > now())`.
+5. **NUL byte (`\x00`) in path parameter `key` / `public_key` (`main.py:191`, `eval.py:572`).** A request to `/v1/assistants/pk_%00x` (or `/messages`) with a valid visitor token decodes `%00` to `"\x00"` in `key`, causing `resolve_tenant(%s)` to raise `psycopg.DataError` (HTTP `500` instead of `404`; in `run_eval`, `DataError` instead of `EvalError`). Pre-existing from T-012; confirm leaving it out of scope here (preserving Spec point 3) rather than short-circuiting `"\x00" in key` to `404`.
+6. **Implementation trap if using a separate dependency.** Spec point 1 allows a separate dependency to pass `tenant_id`, but resolving `key` in a second dependency on its own connection would open an extra DB connection per request and split `resolve_tenant` from `set_tenant`. Implementation plan: yield a small frozen context object (holding `connection` and `tenant_id`) from `tenant_connection` so `resolve_tenant`, `set_tenant`, and the route read share one connection and one transaction, `resolve_tenant` runs once per request, `create_message` uses the resolved `tenant_id` directly (never overwritten from the query result), and the check order (visitor token, then public key, then question validation) is unchanged.
+7. **Bypass-RLS edge cases not covered by the three acceptance tests (planned for implementer DB tests using `db`):**
+   - `POST /v1/assistants/{key}/messages` under `db.admin` with two tenants that each have distinct chunks and distinct `llm_profile`s: verifying each key searches only its own chunks, passes its own `llm_profile` slots to the answer model, signs source/related URLs with its own `tenant_id`, and rejects another tenant's `conversation_id` with `404`.
+   - Tenant deleted between `resolve_tenant` and the `SELECT ... FROM tenant WHERE id = %s` read under `db.admin` while another tenant exists: verifying `404` on both routes and `EvalError("Tenant row not visible ...")` in `run_eval`.
+   - Expired sandbox key under `db.admin`: verifying `404` on both routes and `EvalError("Tenant not found ...")` in `run_eval`.
+   - Verifying `resolve_tenant` runs once per request on both `assistant_config` and `create_message`.
 
 ## Handoff (implementer)
 

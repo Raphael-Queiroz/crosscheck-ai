@@ -86,6 +86,8 @@ Open minors from the T-026 review (2026-12-09), for the next task that touches e
 
 For T-040 from the T-026 review (owner, 2026-12-09): a question holding a lone surrogate character passes validation and fails with `500` after the embedding call. T-040 rejects it with `422` before any provider call, as the NUL character is, and checks that a request that ends in an error still counts toward the visitor's limits.
 
+For T-040 from the T-026b spec check (2026-12-10): a NUL character in the public key of the path (`/v1/assistants/pk_%00x`) makes `resolve_tenant` raise `DataError` (`500` instead of `404`); `eval run` raises `DataError` instead of `EvalError`. Answer `404` before the database call.
+
 For M5 from T-026a (D-026 point 5): the production reverse proxy must drop the query string from its access log, since `?t=` on `/v1/documents/{id}/file` is a short-lived credential.
 
 Open minors from the T-026a review (2026-12-09): (1) no test checks that the expiry of a signed file link follows `VISITOR_TOKEN_TTL_HOURS`; the next task that touches `app/files.py` or link signing adds it (owner); (2) `read_file_token` accepts non-canonical forms of the tenant id (uppercase, braces, 32 hex digits) and leading zeros in the expiry when paired with a valid signature. It is no bypass, since the signature is computed over the canonical form; tighten it when that code is next touched.

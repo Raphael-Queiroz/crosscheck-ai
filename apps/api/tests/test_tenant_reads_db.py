@@ -8,6 +8,7 @@ the id that `resolve_tenant` returned.
 """
 
 import json
+import logging
 import time
 import uuid
 from datetime import date
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.config import Settings, get_settings
 from app.eval import run_eval
+from app.files import sign_file_token
 from app.providers import EmbedResult, Generation
 from app.visitors import issue_token
 from tests.test_eval_db import GOLDEN, TITLE, verdict
@@ -32,9 +34,10 @@ from tests.test_eval_runner_db import (
 from tests.test_messages_db import MODEL, RECORD_TEXT, SECRET, literal, make_reply, vec
 
 
-def bypass_settings(db) -> Settings:
+def bypass_settings(db, **overrides) -> Settings:
     """API settings that connect as the superuser, which row-level security does not bind."""
     return Settings(
+        **overrides,
         database_url=db.admin,
         session_secret=SECRET,
         turnstile_secret="1x0000000000000000000000000000000AA",
@@ -237,3 +240,35 @@ def test_eval_run_uses_the_llm_profile_of_the_key_tenant(db, tenants, tmp_path):
     # A tenant profile gives its own slots; no profile gives None (global slots, LLM_PIN_SLOT).
     assert [slot.name for slot in layer_a.answer_calls[0]["slots"]] == [FREE_GROQ.name]
     assert layer_b.answer_calls[0]["slots"] is None
+
+
+def test_file_link_signed_for_one_tenant_does_not_reach_a_document_of_another(
+    db, tenants, tmp_path, caplog
+):
+    tenant_a, _ = tenants("Files A", "en", [])
+    tenant_b, _ = tenants("Files B", "en", [])
+    document_b = uuid.uuid4()
+    relative = f"{tenant_b}/{document_b}.pdf"
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"%PDF-1.4\n%B\n%%EOF\n")
+    with psycopg.connect(db.admin) as connection:
+        connection.execute(
+            "INSERT INTO document (id, tenant_id, title, source_type, revision, sha256, status, "
+            "file_path) VALUES (%s, %s, 'B file', 'pdf', 'A', 'x', 'ready', %s)",
+            (document_b, tenant_b, relative),
+        )
+    settings = bypass_settings(db, data_dir=tmp_path)
+    main.app.dependency_overrides[get_settings] = lambda: settings
+    token = sign_file_token(tenant_a, document_b, SECRET, int(time.time()) + 3600)
+    try:
+        with caplog.at_level(logging.WARNING):
+            response = TestClient(main.app).get(f"/v1/documents/{document_b}/file?t={token}")
+    finally:
+        main.app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    # As under the app role: the other tenant's document is never read, so nothing about it
+    # reaches the log (a warning would tell that the document exists and is ready).
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == []
