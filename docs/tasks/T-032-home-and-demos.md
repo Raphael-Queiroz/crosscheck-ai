@@ -1,6 +1,6 @@
 # T-032 — Home and the two showcase sites
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
