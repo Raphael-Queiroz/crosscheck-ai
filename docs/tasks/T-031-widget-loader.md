@@ -1,6 +1,6 @@
 # T-031 — `widget.js` loader and allowed origins
 
-- **Status:** spec-ready
+- **Status:** in-progress (implementation)
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -60,7 +60,9 @@
    - Width 480 px and wider: iframe 400 × 640 px, 16 px from the right edge, bottom right, above the launcher, inside the viewport at 1440 × 900. Below 480 px: the iframe fills the viewport (`0, 0`, viewport width and height). Neither size adds a horizontal scroll to the host page (`R-WID-05`).
    - The loader sets no cookie and writes no storage on the host page (`R-WID-03`).
 
-5. **Fake API.** `apps/web/tests/fake-api.mjs` already answers the new route for the browser tests (committed with the acceptance tests); any key it does not list allows `*`, so the T-030 tests keep working.
+5. **Container image.** In `apps/web/Dockerfile`, replace the placeholder comment after the `.next/static` copy with `COPY --from=builder --chown=node:node /app/public ./public`, so `/widget.js` is served by the standalone image too. Nothing else in the Dockerfile changes (answer to the spec check, 2026-12-10).
+
+6. **Fake API.** `apps/web/tests/fake-api.mjs` already answers the new route for the browser tests (committed with the acceptance tests); any key it does not list allows `*`, so the T-030 tests keep working.
 
 No new configuration key, no new dependency. Nothing in this task touches prompts, retrieval, the evidence threshold or search (the T-029 clinic round runs on 2026-12-11).
 
@@ -79,6 +81,7 @@ No new configuration key, no new dependency. Nothing in this task touches prompt
 
 **Verification.**
 - `apps/api`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run --env-file ../../.env.test pytest tests/test_allowed_origins_db.py`, then the full `uv run --env-file ../../.env.test pytest`. All pass.
+- `apps/web` image: if Docker is reachable from your sandbox, `docker compose build web` from the repository root succeeds; if not, say so in the Handoff and the reviewer runs it.
 - `apps/web`: `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:e2e` (ports 3100 and 3101 must be free; if one is busy, stop and say so in the Handoff). All pass, the T-030 tests included.
 
 **Out of scope.**
@@ -90,7 +93,9 @@ No new configuration key, no new dependency. Nothing in this task touches prompt
 
 ## Spec check (implementer, before any code)
 
-Questions and contradictions, or `No questions`.
+1. **`apps/web/Dockerfile` does not copy `public/` into the standalone runtime image.** Spec item 4 adds `apps/web/public/widget.js`, which is the app's first file under `public/`. `apps/web/Dockerfile:30-32` copies only `.next/standalone` and `.next/static`, with a placeholder comment on line 32: `# When the app gains a public/ folder, copy it here as well.` Because Next.js `output: "standalone"` does not include `public/` inside `.next/standalone`, `GET /widget.js` will return `404` in `docker compose up --build` and in the `web` container image published by CI (`.github/workflows/ci.yml:131-139`) unless `COPY --from=builder --chown=node:node /app/public ./public` is added. Since `apps/web/Dockerfile` is listed in neither **What to build** nor **Out of scope**, should T-031 update `apps/web/Dockerfile` to copy `/app/public` to `./public`, or leave it out of scope for a later task (e.g. T-050)?
+
+No other questions or contradictions between the spec, `docs/decisions.md` (D-007, D-035), `docs/spec/architecture.md` (sections 6 and 8), `docs/spec/ui-brief.md` (sections 2 and 7), `docs/PLAN.md`, the existing code, and the committed acceptance tests (`apps/api/tests/test_allowed_origins_db.py`, `apps/web/tests/widget.spec.ts`, `apps/web/tests/widget-unit.spec.ts`).
 
 ## Handoff (implementer)
 
