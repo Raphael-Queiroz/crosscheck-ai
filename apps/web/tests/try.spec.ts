@@ -245,6 +245,7 @@ async function setup(
 async function startTrial(page: Page, lang: "en" | "pt" = "en") {
   const strings = lang === "pt" ? PT : EN;
   await page.goto(lang === "pt" ? "/try?lang=pt" : "/try");
+  await expect(page.getByRole("heading", { name: strings.title })).toBeVisible();
   await page.getByLabel(strings.accept).check();
   await page.getByRole("button", { name: strings.start }).click();
   await expect(page.getByLabel(strings.drop)).toBeAttached();
@@ -310,6 +311,7 @@ test("a start that fails shows an error and can be retried", async ({ page }) =>
   const fake = await setup(page);
   fake.createAnswers.push(500);
   await page.goto("/try");
+  await expect(page.getByRole("heading", { name: EN.title })).toBeVisible();
   await page.getByLabel(EN.accept).check();
   await page.getByRole("button", { name: EN.start }).click();
 
