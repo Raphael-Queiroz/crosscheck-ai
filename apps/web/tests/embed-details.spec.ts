@@ -275,6 +275,8 @@ test("unknown assistant key (404) shows the error state and home page still work
   await expect(page.getByText("Something went wrong. Your question was not answered.")).toBeVisible();
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Crosscheck" })).toBeVisible();
-  await expect(page.getByRole("status")).toBeVisible();
+  // T-032 (D-036 point 4): the home page is the ui-brief home, without the API status.
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Customer-service assistants you can check" }),
+  ).toBeVisible();
 });
