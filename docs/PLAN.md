@@ -134,7 +134,7 @@ Done when: every journey works at 360 px and 1440 px.
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | done | 0 |
 | T-033a | Ingestion worker inside the API, paid embedding rest, shared `data/` folder (D-037) | R-ING-04, R-ING-06, R-LLM-03, R-TEN-05 | yes | done | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | done | 0 |
-| T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
+| T-034 | `/try` page | R-SBX-04, R-UI-03 | no | spec-ready | 0 |
 | T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
 | T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
 
@@ -143,6 +143,8 @@ Owner (2026-12-11): T-033 is split in two (D-037). T-033a moves the worker into 
 From the T-033 spec check (2026-12-11): (1) for the next task that touches `app/ingest.py`: a PDF whose extracted text holds NUL characters passes the trial upload checks, is embedded on the paid key, and then fails at `INSERT INTO chunk`; strip NUL before chunking. (2) For T-034: a trial belongs to the visitor that created it, and a new visitor token is a new visitor, so the `/try` page should ask for a fresh visitor token just before it creates a trial (T-033 spec, point 8).
 
 From the T-033 review (2026-12-11, minors in the task file): (1) T-040 builds `SBX_NEW_PER_IP_PER_DAY` and T-041 builds `SBX_MAX_ACTIVE` and `GLOBAL_UPLOADS_PER_DAY`; until then one visitor token can create any number of trials (spend stays bounded by `GLOBAL_UPLOAD_CHARS_PER_DAY`), so both land before M5. (2) For T-040 or T-050: the trial key is in the request path, so the uvicorn access log prints it; redact `sbx_…` path segments as the `t` parameter is. (3) For T-040/T-050: bound concurrent uploads (each holds up to `SBX_MAX_FILE_MB` before `busy` is checked) and the title length. (4) For T-050: a child reading a PDF is not killed if the API process dies; writing to `/data` as uid 10001 is still unverified.
+
+From the T-034 spec (2026-12-11): (1) characters per page measured with the API's PDF reader (`app/pdf.py`) on the 8 PDFs in `data/` (1,490 pages): maximum 9,138, 95th percentile 5,197, 99th percentile 6,624, median 2,470; 29 pages (1.9%) pass `SBX_MAX_CHARS_PER_PAGE` = 6,000, all in one aviation handbook (29 of its 677 pages). The limit is unchanged; the owner decides. (2) For M5 (T-050) or any change of `SBX_MAX_FILE_MB`: the Next.js proxy forwards at most 10 MiB of a request body (`proxyClientMaxBodySize`, default 10485760) and cuts the rest, so a value above 10 also needs that setting in `apps/web/next.config.ts`.
 
 Open minors from the T-030 review (2026-12-09), for the next task that touches each file: (1) `apps/web/lib/widget-strings.ts` `formatUsage`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings of `ui-brief.md`; (2) `apps/web/proxy.ts`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (none in use today; fix before an `API_URL` with a path, M5 at the latest); (3) `apps/web/app/embed/[key]/page.tsx`: a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary instead of a 5xx, because `cacheComponents` streams the shell first (the key name is logged).
 

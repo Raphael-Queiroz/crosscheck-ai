@@ -333,6 +333,11 @@ Pages follow the EN/PT switch. The widget follows the assistant's locale from `G
 | `try.reason.global` | the demo has reached today's upload limit. Try again tomorrow. | a demonstração atingiu o limite de envios de hoje. Tente amanhã. |
 | `try.reason.timeout` | it took too long to read. | demorou demais para ser lido. |
 | `try.chat.empty` | Ask something your PDF answers. | Pergunte algo que o seu PDF responde. |
+| `try.reason.files` | you already have {files} files. | você já tem {files} arquivos. |
+| `try.reason.busy` | another file is being read right now. Try again in a moment. | outro arquivo está sendo lido agora. Tente de novo em instantes. |
+| `try.reason.other` | it couldn't be processed. Try another file. | não foi possível processá-lo. Tente outro arquivo. |
+| `try.error` | The trial couldn't be started. Try again. | Não foi possível começar o teste. Tente de novo. |
+| `try.lost` | This trial can no longer be used from this page. Start a new one. | Este teste não pode mais ser usado nesta página. Comece um novo. |
 | `install.title` | Add the assistant to your site | Adicione o assistente ao seu site |
 | `install.body` | Paste this tag before the closing body tag. | Cole esta tag antes do fechamento do body. |
 | `install.copy` | Copy | Copiar |
