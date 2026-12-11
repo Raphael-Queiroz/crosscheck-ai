@@ -1,6 +1,6 @@
 # T-033 — Free trial API: create, upload validation
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
@@ -276,15 +276,60 @@ None.
 
 ## Review (reviewer)
 
+Reviewed on 2026-12-11 from `git diff main...HEAD` (commits `00b396c..08ab00d`), not from the Handoff text.
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-SBX-01` | | |
-| `R-SBX-02` | | |
-| `R-SBX-03` | | |
-| `R-SBX-06` | | |
+| `R-SBX-01` | pass | `main.py` `CreateSandboxRequest`: `extra="forbid"`, `strict=True`, `accept_notice: Literal[True]` plus a `mode="before"` validator that accepts only `value is True`; checked on the server before any database call. `test_a_trial_needs_the_notice_accepted` passes. |
+| `R-SBX-02` | pass | Every limit is a `Settings` field (`config.py`), defaults equal to architecture section 9 (5, 10, 40, 100, 6000, 300000, 24, 20, 5000000); positive, no booleans, timeout finite and `≤ TIMEOUT_MAX`, daily chars `≤ int4`. One acceptance test per limit, all pass. |
+| `R-SBX-03` | pass | Order in `upload_sandbox_document` (`main.py`) and `sandbox.py`: token → trial (`404`) → file count (before the body) → size while streaming → `%PDF-` → lock → child (pages from structure, page budget, per-page cap) → `no_text` → `text_budget` → one `FOR UPDATE` transaction with re-checks → global reservation → write → insert → commit. No provider is imported or called by these routes. `test_validation_stops_at_the_first_failure_in_order` passes. |
+| `R-SBX-06` | pass | `read_pdf_contained`: `spawn` child, deadline from `start()`, `kill()` + `join()` on timeout and in `finally`; `PDF_LOCK` taken without waiting and released in `finally` of `validate_pdf_bytes`. `test_a_pdf_that_reads_too_long_is_stopped` and `test_an_upload_while_a_pdf_is_read_gets_busy` pass. |
+| `R-TEN-03`, `R-TEN-04`, `R-TEN-05`, `R-ING-01` | pass | Tenant row with `kind='sandbox'`; file at `<DATA_DIR>/<tenant id>/<uuid4>.pdf` through `tenant_file` plus a confinement check; routes use `settings.database_url` (role `app`), the maintenance URL stays in the worker only (`main.py` lifespan); `no_text` at step 7. |
 
-**Commands run by the reviewer.**
+**Owner's questions, case by case.**
 
-**Findings.**
+1. **Size.** Pass. `_check_content_length` (`sandbox.py:265`) refuses a declared length over the limit before reading (`413`), several or malformed values (`422 bad_request`), and an over-long digit string as oversized. Then `parse_multipart_upload` (`sandbox.py:388-396`) adds each chunk's length and compares **before** `parser.write`, counting the whole body. The parser is the low-level `MultipartParser` with callbacks that append to a `bytearray`; `request.form()`, `UploadFile` and `FormParser` are not used, so nothing is spooled to a temporary file (`test_uploads_write_no_temporary_file` passes). A false `Content-Length` smaller than the body truncates the stream at the server, so `finalize()` without `on_end` gives `422 bad_request` (`sandbox.py:401`); a chunked body without `Content-Length` is cut by the counter (`test_limit_sbx_max_file_mb[streamed]`). More than one part stops reading at the second part (`on_part_begin`, `sandbox.py:320`); every part header except `Content-Disposition` is discarded at once (`sandbox.py:332-335`). A huge header or file name is bounded only by `SBX_MAX_FILE_MB`, as the spec allows (minor 3).
+2. **Real type.** Pass. `upload.data.startswith(sandbox.PDF_MAGIC)` (`main.py`, upload route) on the bytes; the part's `Content-Type` is discarded and the file name is used only for the title. pypdf then refuses anything it cannot open or that is encrypted (`not_pdf`).
+3. **File name.** Pass. The path is `f"{tenant_id}/{document_id}.pdf"` with `document_id = uuid.uuid4()` (`sandbox.py:795-796`), checked again by `tenant_file` and by `is_relative_to(root)` before and after `mkdir` (`sandbox.py:802-809`), written with `"xb"`. The client name (`filename*` decoded, else `filename` as UTF-8 with Latin-1 fallback, `sandbox.py:212-249`) goes only through `sanitize_title` (`sandbox.py:252`: everything up to the last `/` or `\` removed, `Cc` removed, trimmed, empty → `document.pdf`) into the `title` column. Neither decoder can produce lone surrogates.
+4. **Child process.** Pass. Timeout: `kill()` + `join()` (`sandbox.py:516-519`); any exception, including a cancelled request, reaches the `finally` that kills a live child and joins it (`sandbox.py:530-537`); the call runs in `anyio.to_thread.run_sync(..., abandon_on_cancel=False)`, so a client that disconnects does not skip it. Page count is `len(reader.pages)` before any `extract_text` (`sandbox.py:428-432`). The child sends a fixed tuple of ints/bool or a reason string; the parent checks the shape and types before using it (`sandbox.py:539-555`). Not covered: if the API process itself dies, a running child is not killed (minor 4).
+5. **One PDF at a time.** Pass. `PDF_LOCK.acquire(blocking=False)` and `release()` in `finally` (`sandbox.py:570-587`); `429 busy` with `Retry-After: ceil(SBX_PARSE_TIMEOUT_SECONDS)` (`main.py` `_log_and_reply_sandbox_refusal`); `busy` happens before the storing transaction, so nothing is reserved or counted (acceptance test checks the status budgets after `busy`).
+6. **Budget race.** Pass. `store_sandbox_document` locks the tenant row `FOR UPDATE` and re-counts files, pages and characters from `document` before reserving (`sandbox.py:740-772`). The global budget is one `INSERT … ON CONFLICT DO UPDATE … WHERE count + EXCLUDED.count <= limit` plus the up-front guard for the first row of the day (`sandbox.py:775-792`), so two transactions cannot pass it together. Barrier-synchronised concurrency tests in `test_sandbox_extra_db.py` cover files, pages, text and the global cap.
+7. **Owner of the trial.** Pass. `load_sandbox_budget` and `get_sandbox_status` require `kind = 'sandbox' AND owner_visitor_id = %s AND expires_at > now()`; `resolve_tenant` already hides expired tenants; unknown key, other visitor, showcase key (`pk_clinic_demo`, `pk_aviation_demo` have `kind` ≠ `sandbox`) and expired trial all raise the same `HTTPException(404)`. Token is a dependency, so `401` comes first. `test_only_the_creator_uploads_and_reads_status` passes.
+8. **Isolation.** Pass. All three routes open `psycopg.connect(settings.database_url)` (role `app`) and call `set_tenant` before reading or writing; every query also names the tenant id. `database_url_maintenance` is used only by the worker started in `lifespan`. `test_sandbox_routes_never_use_the_maintenance_role` passes, and the superuser-bypass test in `test_sandbox_extra_db.py` shows RLS covers the reads.
+9. **Trial key.** Pass, with minor 1. `secrets.token_urlsafe(PUBLIC_KEY_RANDOM_BYTES)` with the constant `16` citing D-037 (`sandbox.py:27-29`, `606`): 128 bits from the CSPRNG, independent of the tenant id. The application's own log lines carry `tenant_id` and the reason, never the key. The uvicorn access log, however, prints the request path, which holds the key (minor 1).
+10. **No AI call, pending last, cleanup.** Pass. The upload route imports and calls no provider; the row is inserted `pending` only after every check and the write. An `OSError`/`ValueError` while writing removes a partly written file and rolls back the reservation (`sandbox.py:813-824`); a failed insert or commit removes the written file and rolls back (`sandbox.py:851-860`). `503 storage_unavailable` stores nothing (`test_an_unwritable_data_folder_stores_nothing`).
+11. **Notice accepted on the server.** Pass (see `R-SBX-01`).
+12. **Error answers and logs.** Pass. Refusals answer only `{"reason": "<code>"}`; `404` is FastAPI's default body; the `ERROR` line for `storage_unavailable` carries the exception type name, never the message, path or file name; `_BadMultipart` messages are never logged; pypdf's logger is silenced in the child. `redact_text` is not needed because no exception message is logged. An unexpected exception (for example the database going down mid-upload) still ends in Starlette's plain `500` with a uvicorn traceback, as on every other route; tracebacks hold code lines, not file data.
+13. **Limits from configuration.** Pass. No number in `sandbox.py` or the routes besides `BYTES_PER_MIB`, the `%PDF-` magic and the key-length constant; defaults equal architecture section 9.
+14. **Swappable reader.** Pass. `PDF_READER` is a module attribute set once to `read_pdf` (`sandbox.py:448`); the parent reads it at each upload and passes it to the child by reference. No environment variable, setting or request field touches it, and only tests replace it with `monkeypatch`.
+15. **`SBX_NEW_PER_IP_PER_DAY`, `SBX_MAX_ACTIVE`.** Recorded only indirectly: the task file's Out of scope names T-040 and T-041, and the PLAN rows of T-040 (`R-ABU-02`, "new trials per day") and T-041 (`R-ABU-04`, "active trials") cover them through the requirement IDs, but the PLAN does not name the keys (minor 2). Until then, creating trials is limited only by the need for a valid visitor token (Turnstile at `POST /v1/visitors`): one token can create any number of trials. Paid spend stays bounded by `GLOBAL_UPLOAD_CHARS_PER_DAY` (checked at every upload) and the paid daily cap of the worker; table rows and `data/` folders are not bounded. Nothing is deployed yet (no deploy secrets), so this is acceptable until T-040/T-041, which must land before M5.
 
-**Verdict.**
+**Other checks.**
+- `python-multipart` 0.0.34 installed: `License-Expression: Apache-2.0`, `LICENSE.txt` is the Apache License 2.0. `git diff main...HEAD -- apps/api/uv.lock` adds only the `python-multipart` package.
+- Acceptance tests unchanged: `git diff 00b396c HEAD -- apps/api/tests/test_sandbox_db.py apps/api/tests/sandbox_readers.py` is empty; `git log` shows only `00b396c` for both files.
+- `docs/PLAN.md`: the diff changes only the T-033 row and adds one note (from the spec check).
+- Environment files and network: the diff, tests included, reads no `.env`; the only file reads in tests are `.env.example`, `docker-compose.yml`, `app/sandbox.py` and PDFs written in `tmp_path`; the only environment variables read are the PID/marker paths of the test readers. No socket or HTTP client is opened.
+- Frozen files (`answer.py`, `search.py`, `pipeline.py`, `verify.py`, `eval.py`, migrations, `RETRIEVAL_*`, `eval/`): untouched.
+- Writing to `/data` as uid 10001: not verified by anyone, as the spec allows. It is recorded for M5 in the `docker-compose.yml` comment next to `./data:/data` (names T-050) and in the PLAN M3 note of 2026-12-11 ("For T-033 and M5").
+
+**Commands run by the reviewer.** From `apps/api`, Postgres from `docker compose up -d db`:
+```
+uv sync --locked
+Resolved 38 packages in 0.78ms
+Checked 35 packages in 4ms
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+97 files already formatted
+uv run --env-file ../../.env.test pytest tests/test_sandbox_db.py tests/test_sandbox_extra_db.py tests/test_sandbox_extra_unit.py -q -p no:cacheprovider
+147 passed, 1 warning in 26.84s
+```
+The full suite was not rerun (`CLAUDE.md`); the Handoff shows `1337 passed, 3 skipped`, and CI is the independent check. No live test, no paid call (US$ 0).
+
+**Findings.** No blocker, no major.
+1. `minor` — The trial key appears in the uvicorn access log, because it is part of the path (`/v1/sandboxes/{key}`, `/v1/sandboxes/{key}/documents`, `/v1/assistants/{key}/messages`). `RedactFileTokens` redacts only the `t` query parameter. The key opens questions to the trial, not its uploads or status, and logs are operator-only, so the risk is low. For T-040 or T-050: redact `sbx_…` path segments in the access log as `t` is.
+2. `minor` — `docs/PLAN.md` does not name `SBX_NEW_PER_IP_PER_DAY` and `SBX_MAX_ACTIVE` under T-040 and T-041; only the requirement IDs cover them. Add a note so they are not missed (done by the orchestrator when it marks T-033 done).
+3. `minor` — For T-040/T-050: the `busy` check comes after the body is streamed (spec order), so many concurrent uploads each hold up to `SBX_MAX_FILE_MB` (about twice that while the body is copied) before any of them is refused; and a file name can be almost `SBX_MAX_FILE_MB` long and is stored whole as the title. Bound concurrent uploads and the title length when the abuse limits are built.
+4. `minor` — For T-050: if the API process dies while a child reads a PDF, the child is not killed and runs until pypdf ends. The parent also does not check the child's reason against the list of known codes (only the shape), which matters only for test readers today.
+
+**Verdict.** `approved`.
