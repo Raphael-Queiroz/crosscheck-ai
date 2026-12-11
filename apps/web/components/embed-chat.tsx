@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   clearStoredVisitorToken,
+  createVisitorToken,
   getStoredVisitorToken,
-  loadTurnstileScript,
-  setStoredVisitorToken,
+  runTurnstileChallenge,
 } from "@/lib/turnstile";
 import { cn } from "@/lib/utils";
 import {
@@ -28,17 +28,14 @@ type EmbedChatProps = {
   assistantKey: string;
   turnstileSiteKey: string;
   questionMaxChars: number;
+  inline?: boolean;
+  emptyText?: string;
 };
 
 type Turn =
   | { id: number; question: string; status: "pending" }
   | { id: number; question: string; status: "done"; response: MessageResponse }
   | { id: number; question: string; status: "error" };
-
-type PendingTurnstile = {
-  resolve: (token: string) => void;
-  reject: (error: Error) => void;
-};
 
 function isAssistantConfig(value: unknown): value is AssistantConfig {
   if (typeof value !== "object" || value === null) {
@@ -73,6 +70,8 @@ export function EmbedChat({
   assistantKey,
   turnstileSiteKey,
   questionMaxChars,
+  inline = false,
+  emptyText,
 }: EmbedChatProps) {
   const [config, setConfig] = useState<AssistantConfig | null>(null);
   const [initState, setInitState] = useState<"loading" | "ready" | "error">("loading");
@@ -85,8 +84,6 @@ export function EmbedChat({
   const tokenRef = useRef<string | null>(null);
   const conversationIdRef = useRef<string | null>(null);
   const turnIdRef = useRef(0);
-  const widgetIdRef = useRef<string | null>(null);
-  const pendingTurnstileRef = useRef<PendingTurnstile | null>(null);
   const turnstileContainerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -111,6 +108,9 @@ export function EmbedChat({
   }, []);
 
   useEffect(() => {
+    if (inline) {
+      return;
+    }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         postClose();
@@ -118,7 +118,7 @@ export function EmbedChat({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [postClose]);
+  }, [inline, postClose]);
 
   useEffect(() => {
     return () => {
@@ -128,54 +128,21 @@ export function EmbedChat({
     };
   }, []);
 
-  // Focus the question input once the panel finishes loading.
+  // Focus the question input once the standalone widget panel finishes loading.
   useEffect(() => {
-    if (initState === "ready" && !limitReached) {
+    if (!inline && initState === "ready" && !limitReached) {
       inputRef.current?.focus();
     }
-  }, [initState, limitReached]);
+  }, [inline, initState, limitReached]);
 
   const requestTurnstileToken = useCallback(async (): Promise<string> => {
     setTurnstileVisible(true);
     try {
-      const api = await loadTurnstileScript();
       const container = turnstileContainerRef.current;
       if (!container) {
         throw new Error("Turnstile container is not mounted");
       }
-
-      return await new Promise<string>((resolve, reject) => {
-        pendingTurnstileRef.current = { resolve, reject };
-
-        const handleToken = (token: string) => {
-          const pending = pendingTurnstileRef.current;
-          pendingTurnstileRef.current = null;
-          pending?.resolve(token);
-        };
-        const handleFailure = (message: string) => {
-          const pending = pendingTurnstileRef.current;
-          pendingTurnstileRef.current = null;
-          pending?.reject(new Error(message));
-        };
-
-        if (widgetIdRef.current !== null && typeof api.reset === "function") {
-          try {
-            api.reset(widgetIdRef.current);
-            return;
-          } catch {
-            widgetIdRef.current = null;
-          }
-        }
-
-        container.replaceChildren();
-        widgetIdRef.current = api.render(container, {
-          sitekey: turnstileSiteKey,
-          callback: handleToken,
-          "error-callback": () => handleFailure("Turnstile challenge failed"),
-          "timeout-callback": () => handleFailure("Turnstile challenge timed out"),
-          "expired-callback": () => handleFailure("Turnstile challenge expired"),
-        });
-      });
+      return await runTurnstileChallenge(container, turnstileSiteKey);
     } finally {
       setTurnstileVisible(false);
     }
@@ -188,26 +155,8 @@ export function EmbedChat({
     conversationIdRef.current = null;
 
     const turnstileToken = await requestTurnstileToken();
-    const response = await fetch("/v1/visitors", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ turnstile_token: turnstileToken }),
-    });
-    if (!response.ok) {
-      throw new Error(`Visitor token request failed (${response.status})`);
-    }
-    const payload: unknown = await response.json();
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      typeof (payload as Record<string, unknown>).visitor_token !== "string" ||
-      !(payload as Record<string, unknown>).visitor_token
-    ) {
-      throw new Error("Visitor token response was invalid");
-    }
-    const visitorToken = (payload as { visitor_token: string }).visitor_token;
+    const visitorToken = await createVisitorToken(turnstileToken);
     tokenRef.current = visitorToken;
-    setStoredVisitorToken(visitorToken);
     return visitorToken;
   }, [requestTurnstileToken]);
 
@@ -445,34 +394,43 @@ export function EmbedChat({
   const headerTitle = config
     ? formatTemplate(strings.title, { name: config.name })
     : "Crosscheck";
+  const HeaderHeading = inline ? "h2" : "h1";
+  const SourcesHeading = inline ? "h3" : "h2";
 
   return (
     <div
       data-testid="panel"
       lang={locale === "pt" ? "pt-BR" : "en"}
-      className="fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground"
+      className={cn(
+        "flex flex-col overflow-hidden bg-background text-foreground",
+        inline
+          ? "h-[600px] max-h-[80vh] min-h-[420px] w-full rounded-xl border border-border shadow-xs"
+          : "fixed inset-0",
+      )}
     >
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border bg-card px-4 py-3">
         <div className="min-w-0 flex-1">
-          <h1 className="m-0 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+          <HeaderHeading className="m-0 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
             {headerTitle}
-          </h1>
+          </HeaderHeading>
           {config ? (
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {strings.intro}
             </p>
           ) : null}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={postClose}
-          aria-label={strings.close}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-4" aria-hidden="true" />
-        </Button>
+        {!inline ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={postClose}
+            aria-label={strings.close}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        ) : null}
       </header>
 
       <div
@@ -522,6 +480,15 @@ export function EmbedChat({
                 ))}
               </div>
             </section>
+          ) : null}
+
+          {initState === "ready" &&
+          config !== null &&
+          turns.length === 0 &&
+          !turnstileVisible &&
+          config.suggested_questions.length === 0 &&
+          emptyText ? (
+            <p className="text-sm leading-relaxed text-muted-foreground">{emptyText}</p>
           ) : null}
 
           {turns.map((turn) => (
@@ -612,9 +579,9 @@ export function EmbedChat({
 
                   {turn.response.sources.length > 0 ? (
                     <section className="space-y-2 pt-1">
-                      <h2 className="text-xs font-semibold tracking-wide text-muted-foreground">
+                      <SourcesHeading className="text-xs font-semibold tracking-wide text-muted-foreground">
                         {strings.sources}
-                      </h2>
+                      </SourcesHeading>
                       <div className="space-y-2">
                         {turn.response.sources.map((source) => {
                           const cardId = `turn-${turn.id}-source-${source.n}`;

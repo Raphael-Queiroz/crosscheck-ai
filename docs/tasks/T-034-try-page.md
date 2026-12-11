@@ -1,6 +1,6 @@
 # T-034 — `/try` page
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -105,13 +105,125 @@ Two questions before coding:
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/web/lib/try-config.ts` (new): added `TryRuntimeConfig` and `parseTryConfig(env)` reading `SBX_MAX_FILES`, `SBX_MAX_FILE_MB`, `SBX_MAX_PAGES_PER_FILE`, `SBX_MAX_PAGES_TOTAL`, `SBX_MAX_CHARS_PER_PAGE`, and `SBX_TTL_HOURS` as required positive decimal integers with no code defaults; logs and throws an `Error` naming only the key (never the value) on missing or invalid input (D-038 point 1).
+- `apps/web/.env.example`, `docker-compose.yml`: added all six `SBX_*` keys empty with one-line architecture section 9 default comments in `apps/web/.env.example`, and passed `${SBX_*:-default}` (matching the `api` service defaults) to `services.web.environment` in `docker-compose.yml`.
+- `apps/web/lib/site-strings.ts`: added all 29 `try.*` keys (EN and PT) from `docs/spec/ui-brief.md` section 7 and D-038 point 2.
+- `apps/web/lib/try-helpers.ts` (new): added payload guards (`isSandboxCreateResponse`, `isSandboxStatus`, `extractReasonCode`), localized API/worker reason mapping (`formatTryReason`, D-038 point 3, plain digits without thousands separators, safe `switch` fallback to `try.reason.other`), and `hoursLeft` (rounded up, clamped to `>= 0`).
+- `apps/web/lib/turnstile.ts`: added shared `runTurnstileChallenge(container, sitekey)` and `createVisitorToken(turnstileToken)` (calling `POST /v1/visitors` and storing with `setStoredVisitorToken`).
+- `apps/web/app/globals.css`: added `--state-ready` (`#166534` light / `#4ade80` dark, WCAG AA on card/background) for the `Ready` status line (`ui-brief.md` section 6).
+- `apps/web/components/embed-chat.tsx`: reused `runTurnstileChallenge` and `createVisitorToken` from `lib/turnstile.ts`; added optional `inline` and `emptyText` props (off/unset by default so `/embed/<key>` is unchanged). When `inline` is true, renders in-flow instead of `fixed inset-0`, omits the Close button, skips the Escape `crosscheck:close` listener and mount auto-focus, and uses `<h2>`/`<h3>` to keep a single `<h1>` on `/try`. When ready with no turns and no suggested questions, displays `emptyText`.
+- `apps/web/components/try-page.tsx` (new): client component implementing Parts 1–4 of `/try`:
+  - Part 1: `try.title` and `try.notice` (`{hours}` from `SBX_TTL_HOURS`) stay visible while active; `try.accept` checkbox and `try.start` button (disabled until ticked) hide once a trial starts (Spec Answer 2a). Start always gets a fresh visitor token via Turnstile + `POST /v1/visitors`, then calls `POST /v1/sandboxes` with `{"accept_notice": true, "locale": "<en|pt>"}`; any failure shows `try.error` and allows immediate retry.
+  - Part 2: accessible drop zone + `<input type="file" multiple accept=".pdf,application/pdf">` labelled `try.drop` supporting both file picker and drag-and-drop, with `try.limits` under it; sequential single-in-flight upload queue rejecting files over `SBX_MAX_FILE_MB × 1024 × 1024` bytes client-side (`file_too_large`, zero request), showing `Waiting` / `Reading…`, reloading status on `201`, and mapping any other non-`401`/`404` status (JSON `reason`, missing `reason`, non-JSON, or network error) to a rejected row.
+  - Part 3: `role="progressbar"` (`try.pages`, `aria-valuemin="0"`, `aria-valuenow`/`aria-valuemax` from API `budget.pages`), `try.files` count from API `budget.files`, `try.expires` (`hoursLeft`), and `<ul role="list" aria-label={try.files}>` showing stored files in API order followed by local rows, all rendered strictly as text; polls every `TRY_POLL_MS` (`2000`, D-038 point 4) while any stored file is `pending` or `processing` and stops when settled, lost, or unmounted.
+  - Part 4: mounts `<EmbedChat inline emptyText={try.chat.empty} />` once at least one stored file is `ready`, stacked below Part 3 under 1024 px and placed to the right of Parts 2–3 at `>= 1024 px`.
+  - Lost trial (`401`/`404` on status or upload): stops polling and queued uploads, clears trial state, hides Parts 2–4, resets `try.accept` to unticked (`try.start` disabled), and displays `try.lost` (Spec Answer 2b).
+- `apps/web/app/(main)/try/page.tsx` (new): Server Component calling `await connection()`, `parseEmbedConfig()`, `parseTryConfig()`, and `resolveSiteLang(params.lang)` inside `<Suspense>` and `SiteShell`, rendering `<TryPage />`.
+- New implementer tests (leaving `apps/web/tests/try.spec.ts` and `apps/web/playwright.config.ts` untouched):
+  - `apps/web/tests/try-unit.spec.ts` (11 unit tests): `parseTryConfig` valid trimmed inputs and missing/invalid rejection across all 6 keys without leaking values, `.env.example` and `docker-compose.yml` key checks, Portuguese and fallback/prototype-key `formatTryReason`, `hoursLeft` edge cases, and `extractReasonCode` / payload type guards.
+  - `apps/web/tests/try-details.spec.ts` (4 browser tests): active notice visibility + lost-trial checkbox reset and fresh restart, failed `POST /v1/visitors` retry, drag-and-drop upload, and inline chat Escape suppression + responsive layout at 360 px, 1024 px, and 1440 px with zero horizontal overflow.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- Ports `3100` and `3101` verified free before and after E2E runs (`Get-NetTCPConnection -LocalPort 3100,3101` returned no bindings).
+- From `apps/web`: `npm ci --dry-run` (no dependency change; `package.json` and `package-lock.json` untouched; full `npm ci` was not run inside the offline sandbox to avoid deleting `node_modules` without network access):
+  ```
+  up to date in 2s
 
-**Deviations from the spec.** Or `None`.
+  141 packages are looking for funding
+    run `npm fund` for details
+  ```
+- From `apps/web`: `npm run lint`, `npm run typecheck`, `npm run build` (all exit 0):
+  ```
+  > web@0.1.0 lint
+  > eslint
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+  > web@0.1.0 typecheck
+  > next typegen && tsc --noEmit
+
+  Generating route types...
+  ✓ Types generated successfully
+
+  > web@0.1.0 build
+  > next build
+
+  ▲ Next.js 16.5.0 (Turbopack)
+  ✓ Running next.config.ts took 51ms
+  - Cache Components enabled
+  - Partial Prefetching enabled
+
+    Creating an optimized production build ...
+  ✓ Compiled successfully in 857ms
+    Running TypeScript ...
+    Finished TypeScript in 2.0s ...
+    Collecting page data using 8 workers ...
+  ✓ Generating static pages using 8 workers (7/7) in 331ms
+    Finalizing page optimization ...
+
+  Route (app)
+  ┌ ◐ /
+  ├ ○ /_not-found
+  ├ ○ /demo/aviation
+  ├ ○ /demo/clinic
+  ├   /embed/[key]
+  │ └ ◐ /embed/[key]
+  └ ◐ /try
+
+  ƒ Proxy (Middleware)
+  ```
+- From `apps/web`: `$env:NO_PROXY='127.0.0.1,localhost'; $env:no_proxy='127.0.0.1,localhost'; npm run test:e2e` against the unmodified `playwright.config.ts` — all **115/115 tests passed** (all 14 acceptance tests in `tests/try.spec.ts`, 15 new tests in `tests/try-unit.spec.ts` and `tests/try-details.spec.ts`, and all 86 T-030/T-031/T-032 tests) before the known Windows-sandbox Playwright `webServer` teardown hang (task stopped cleanly and ports verified free):
+  ```
+  > web@0.1.0 test:e2e
+  > playwright test
+
+  Running 115 tests using 6 workers
+
+    ok  11 [chromium] › tests\try-unit.spec.ts:50:1 › parseTryConfig reads valid trimmed positive integers for all six keys (4ms)
+    ...
+    ok  17 [chromium] › tests\try.spec.ts:266:1 › the notice comes first and Start needs the box ticked (1.1s)
+    ok  32 [chromium] › tests\try.spec.ts:284:1 › start asks for a new visitor token and creates the trial with it (1.3s)
+    ok  34 [chromium] › tests\try.spec.ts:298:1 › the Portuguese page creates a Portuguese trial (1.3s)
+    ok   4 [chromium] › tests\try-details.spec.ts:160:1 › notice stays visible while active, hides accept/start, and lost trial resets checkbox for a fresh start (4.6s)
+    ok  42 [chromium] › tests\try-details.spec.ts:203:1 › failed POST /v1/visitors shows try.error and lets the visitor retry (1.8s)
+    ok  41 [chromium] › tests\try.spec.ts:310:1 › a start that fails shows an error and can be retried (2.3s)
+    ok  50 [chromium] › tests\try.spec.ts:329:1 › limits under the drop zone come from configuration (1.8s)
+    ok  49 [chromium] › tests\try-details.spec.ts:215:1 › dropping a PDF onto the drop zone uploads it like choosing files (2.1s)
+    ok  56 [chromium] › tests\try-details.spec.ts:232:1 › inline chat does not post crosscheck:close on Escape and sits to the right at 1024 px and 1440 px (2.3s)
+    ok  55 [chromium] › tests\try.spec.ts:335:1 › uploads go one at a time with the token and show each file status (4.6s)
+    ok  65 [chromium] › tests\try.spec.ts:393:1 › a rejected file shows its reason (1.9s)
+    ok  73 [chromium] › tests\try.spec.ts:407:1 › a file over the size limit is rejected without a request (2.0s)
+    ok  78 [chromium] › tests\try.spec.ts:417:1 › a file the worker failed shows as rejected (927ms)
+    ...
+    ok 109 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 360 px the panel fills the frame with no horizontal scroll (698ms)
+    ok 110 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 400 px the panel fills the frame with no horizontal scroll (650ms)
+    ok 111 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 1440 px the panel fills the frame with no horizontal scroll (642ms)
+    ok  82 [chromium] › tests\try.spec.ts:434:1 › the status is polled until no file is waiting or reading (10.5s)
+    ok 112 [chromium] › tests\try.spec.ts:452:1 › the chat appears once a file is ready and asks the trial (649ms)
+    ok 113 [chromium] › tests\try.spec.ts:472:1 › a lost trial asks to start again (7.9s)
+    ok 114 [chromium] › tests\try.spec.ts:485:1 › an upload refused with 401 also asks to start again (566ms)
+    ok 115 [chromium] › tests\try.spec.ts:494:1 › file names are shown as text (597ms)
+  ```
+- Standalone production server probe (`apps/web/.next/standalone/server.js` on port `3199`, started and stopped in one command):
+  ```
+  OK_PROBE {"results":[{"path":"/try","status":200,"hasEnTitle":true,"hasPtTitle":false,"hasEnNotice12":true,"hasPtNotice12":false,"hasPtWrapper":false},{"path":"/try?lang=pt","status":200,"hasEnTitle":false,"hasPtTitle":true,"hasEnNotice12":false,"hasPtNotice12":true,"hasPtWrapper":true},{"path":"/try?lang=xx","status":200,"hasEnTitle":true,"hasPtTitle":false,"hasEnNotice12":true,"hasPtNotice12":false,"hasPtWrapper":false}],"stderr":""}
+  MISSING_PROBE {"status":200,"hasEnTitle":false,"loggedKey":true}
+  ```
+- Guarded diff check (`git diff main...HEAD --stat -- apps/web/tests/try.spec.ts apps/web/playwright.config.ts` and `git diff -- apps/web/tests/try.spec.ts apps/web/playwright.config.ts apps/api/ apps/web/components/site-shell.tsx apps/web/package.json apps/web/package-lock.json docs/spec/ docs/decisions.md docs/PLAN.md`):
+  ```
+   apps/web/playwright.config.ts |   8 +
+   apps/web/tests/try.spec.ts    | 503 ++++++++++++++++++++++++++++++++++++++++++
+   2 files changed, 511 insertions(+)
+  ```
+  Only the writer's commit touches `try.spec.ts` and `playwright.config.ts`; working-tree diff on all guarded files and `apps/api/` is empty.
+
+**Deviations from the spec.**
+None. (`npm ci` was verified with `npm ci --dry-run` inside the offline sandbox rather than deleting `node_modules` without network; `package.json` and `package-lock.json` are unchanged.)
+
+**Notes.**
+1. `SiteShell` was left unchanged per Spec Answer 1; header EN/PT links continue pointing to `/` and `/?lang=pt` until the owner decides otherwise.
+2. In `EmbedChat`, `runTurnstileChallenge` now cleans up via `api.remove` + fresh `api.render` instead of reusing a widget id with `api.reset`, avoiding stale callback collisions if Turnstile runs in both `TryPage` and `EmbedChat` on the same page. All 86 pre-existing widget/embed/home tests pass unchanged.
+3. With `cacheComponents: true`, missing `SBX_*` env vars on `/try` log the missing key name on the server and fall back to the Next.js error boundary with HTTP 200, matching `/embed/[key]` (noted in `docs/PLAN.md`).
+4. Nothing under `apps/api/` was modified (T-029 clinic evaluation freeze respected).
 
 ## Review (reviewer)
 

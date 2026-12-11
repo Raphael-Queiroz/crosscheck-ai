@@ -25,7 +25,8 @@
   --ring: #1d4ed8;
   --radius: 0.5rem;
 
-  /* Widget state lines (ui-brief section 6), WCAG AA against their surfaces. */
+  /* Widget and trial state lines (ui-brief section 6), WCAG AA against their surfaces. */
+  --state-ready: #166534;
   --state-partial: #92400e;
   --state-partial-bg: #fffbeb;
   --state-partial-border: #f59e0b;
@@ -55,6 +56,7 @@
     --input: #3b434f;
     --ring: #60a5fa;
 
+    --state-ready: #4ade80;
     --state-partial: #fbbf24;
     --state-partial-bg: #272010;
     --state-partial-border: #785513;
