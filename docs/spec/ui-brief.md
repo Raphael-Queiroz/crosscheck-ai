@@ -15,7 +15,7 @@ Components come from shadcn/ui. Copy is in section 7; the wireframes use the Eng
 | `/quality` | The latest evaluation table. | R-UI-05, R-EVL-07 |
 | `/embed/<key>` | The widget panel, loaded in an iframe by `widget.js`. Never opened directly by a visitor. | R-WID-01..06 |
 
-Every page has a header (logo, links to Demos, Try, Install, Quality, EN/PT switch) and a footer (link to the source code and to the case study). The demo sites replace the header with the fictional company's own header, so they look like a real customer's site.
+Every page has a header (logo, links to Demos, Try, Install, Quality, EN/PT switch) and a footer (link to the source code and to the case study). The demo sites replace the header with the fictional company's own header, so they look like a real customer's site. The EN/PT switch and the footer links follow D-036.
 
 Each demo site shows three or four suggested questions in the widget, set in the tenant config (R-UI-02). Every set must include all three kinds below; the fourth question, if any, is another answerable one. Visitors see the questions without labels.
 
@@ -266,6 +266,10 @@ Pages follow the EN/PT switch. The widget follows the assistant's locale from `G
 | `nav.try` | Try | Testar |
 | `nav.install` | Install | Instalar |
 | `nav.quality` | Quality | Qualidade |
+| `nav.lang.en` | EN | EN |
+| `nav.lang.pt` | PT | PT |
+| `footer.source` | Source code | Código-fonte |
+| `footer.case_study` | Case study | Estudo de caso |
 | `home.title` | Customer-service assistants you can check | Assistentes de atendimento que você pode conferir |
 | `home.subtitle` | Every answer shows the document, the page and the original excerpt behind it. No source, no answer. | Cada resposta mostra o documento, a página e o trecho original que a sustentam. Sem fonte, sem resposta. |
 | `home.card.clinic.title` | Clinic | Clínica |
