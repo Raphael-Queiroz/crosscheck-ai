@@ -9,6 +9,7 @@ from app.providers import (
     MICRO_USD,
     Generation,
     LimitReached,
+    PaidEmbedResting,
     ProviderError,
     ProviderLayer,
     TransportError,
@@ -261,8 +262,10 @@ def test_embed_query_free_no_answer_blocked_by_cap_after_kept_reservation():
 
     with pytest.raises(ProviderError):
         providers_.embed_query(question)
-    with pytest.raises(LimitReached):
+    clock.advance(COOLDOWN + 1)
+    with pytest.raises(LimitReached) as raised:
         providers_.embed_query(question)
+    assert not isinstance(raised.value, PaidEmbedResting)
 
     assert keys_used(transport) == [
         ENV["EMBED_API_KEY"],
@@ -292,8 +295,10 @@ def test_embed_documents_reaches_daily_cap_after_kept_no_answer_reservation():
 
     with pytest.raises(ProviderError):
         providers_.embed_documents(batch)
-    with pytest.raises(LimitReached):
+    clock.advance(COOLDOWN + 1)
+    with pytest.raises(LimitReached) as raised:
         providers_.embed_documents(batch)
+    assert not isinstance(raised.value, PaidEmbedResting)
 
     assert len(transport.calls) == 1
     assert store.adjustments == []

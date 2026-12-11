@@ -28,7 +28,7 @@ from pypdf.errors import PyPdfError
 from app.chunking import chunk_pages
 from app.config import IndexingSettings
 from app.golden_check import check_golden_file
-from app.ingest import DocumentMeta, Embedder, Ingestor, add_document
+from app.ingest import DocumentMeta, Embedder, Ingestor, _require_model_name, add_document
 from app.logs import configure_logging
 from app.pdf import extract_pages
 from app.providers import (
@@ -827,15 +827,8 @@ def run_seed(
     retry_failed: bool = False,
 ) -> SeedReport:
     """Validate inputs, upsert showcase tenants, register missing PDFs, and ingest them."""
-    ingestor = Ingestor(
-        maintenance_url,
-        app_url,
-        data_dir=data_dir,
-        embed=embed,
-        embedding_model=embedding_model,
-        chunk_chars=chunk_chars,
-        chunk_overlap=chunk_overlap,
-    )
+    chunk_pages([], chunk_chars, chunk_overlap)
+    _require_model_name(embedding_model)
     prepared = _prepare_seed(Path(seed_dir), Path(golden_dir), Path(cache_dir), fetch)
 
     # Inspect existing tenants and seed documents before writing anything to the database.
@@ -983,6 +976,16 @@ def run_seed(
                         failed.append(f"{doc.meta.title} ({doc.slug}, {detail})")
         return failed
 
+    ingestor = Ingestor(
+        maintenance_url,
+        app_url,
+        data_dir=data_dir,
+        embed=embed,
+        embedding_model=embedding_model,
+        chunk_chars=chunk_chars,
+        chunk_overlap=chunk_overlap,
+        tenant_ids=tenant_ids.values(),
+    )
     while ingestor.run_once():
         failed_now = _failed_seed_documents()
         if failed_now:

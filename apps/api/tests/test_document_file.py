@@ -444,11 +444,10 @@ def test_the_data_dir_setting_defaults_to_slash_data(monkeypatch):
         Settings(**REQUIRED, data_dir=None)
 
 
-def test_the_api_container_mounts_the_files_read_only():
+def test_the_api_container_mounts_the_repository_data_folder():
+    # D-037 point 1 replaced the read-only files-data volume of D-026 point 6.
     text = COMPOSE.read_text(encoding="utf-8")
     api = text.split("\n  api:\n", 1)[1].split("\n  web:\n", 1)[0]
-    volumes = text.split("\nvolumes:\n", 1)[1]
 
-    assert "      - files-data:/data:ro" in api
+    assert "      - ./data:/data" in api
     assert "      DATA_DIR: /data" in api
-    assert "  files-data:" in volumes

@@ -9,7 +9,7 @@ import shutil
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -18,10 +18,18 @@ import psycopg
 from pydantic import ValidationError
 
 from app.chunking import NoTextError, chunk_pages
+from app.db import CONNECT_TIMEOUT_SECONDS
 from app.files import tenant_file
 from app.logs import tenant_scope
 from app.pdf import extract_pages
-from app.providers import LimitReached, PgUsageStore, ProviderError, ProviderLayer, ProviderSettings
+from app.providers import (
+    LimitReached,
+    PaidEmbedResting,
+    PgUsageStore,
+    ProviderError,
+    ProviderLayer,
+    ProviderSettings,
+)
 from app.redact import redact_text
 from app.search import _vector_literal
 from app.tenancy import set_tenant
@@ -50,6 +58,24 @@ def _require_model_name(embedding_model: str) -> str:
     if not isinstance(embedding_model, str) or not embedding_model.strip():
         raise ValueError("embedding_model must not be blank")
     return embedding_model
+
+
+def _normalize_tenant_ids(
+    tenant_ids: Collection[uuid.UUID | str] | None,
+) -> tuple[uuid.UUID, ...] | None:
+    if tenant_ids is None:
+        return None
+    if isinstance(tenant_ids, str | bytes):
+        raise ValueError("tenant_ids must be a collection of UUIDs, not str or bytes")
+    normalized: list[uuid.UUID] = []
+    for item in tenant_ids:
+        if isinstance(item, uuid.UUID):
+            normalized.append(item)
+        elif isinstance(item, str):
+            normalized.append(uuid.UUID(item))
+        else:
+            raise ValueError(f"invalid tenant id: {item!r}")
+    return tuple(normalized)
 
 
 def add_document(
@@ -118,6 +144,7 @@ class Ingestor:
         embedding_model: str,
         chunk_chars: int,
         chunk_overlap: int,
+        tenant_ids: Collection[uuid.UUID | str] | None = None,
     ) -> None:
         chunk_pages([], chunk_chars, chunk_overlap)
         _require_model_name(embedding_model)
@@ -128,26 +155,51 @@ class Ingestor:
         self.embedding_model = embedding_model
         self.chunk_chars = chunk_chars
         self.chunk_overlap = chunk_overlap
+        self.tenant_ids = _normalize_tenant_ids(tenant_ids)
 
     def _claim_next_with_tenant(self) -> tuple[uuid.UUID, uuid.UUID] | None:
-        with psycopg.connect(self.maintenance_conninfo) as connection:
-            row = connection.execute(
-                """
-                WITH next_doc AS (
-                    SELECT id
-                    FROM document
-                    WHERE status = 'pending'
-                    ORDER BY created_at, id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1
-                )
-                UPDATE document
-                SET status = 'processing'
-                FROM next_doc
-                WHERE document.id = next_doc.id
-                RETURNING document.id, document.tenant_id
-                """
-            ).fetchone()
+        if self.tenant_ids is not None and not self.tenant_ids:
+            return None
+        with psycopg.connect(
+            self.maintenance_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            if self.tenant_ids is None:
+                row = connection.execute(
+                    """
+                    WITH next_doc AS (
+                        SELECT id
+                        FROM document
+                        WHERE status = 'pending'
+                        ORDER BY created_at, id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE document
+                    SET status = 'processing'
+                    FROM next_doc
+                    WHERE document.id = next_doc.id
+                    RETURNING document.id, document.tenant_id
+                    """
+                ).fetchone()
+            else:
+                row = connection.execute(
+                    """
+                    WITH next_doc AS (
+                        SELECT id
+                        FROM document
+                        WHERE status = 'pending' AND tenant_id = ANY(%s::uuid[])
+                        ORDER BY created_at, id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE document
+                    SET status = 'processing'
+                    FROM next_doc
+                    WHERE document.id = next_doc.id
+                    RETURNING document.id, document.tenant_id
+                    """,
+                    (list(self.tenant_ids),),
+                ).fetchone()
         if row is None:
             return None
         return row[0], row[1]
@@ -159,14 +211,25 @@ class Ingestor:
 
     def recover_interrupted(self) -> int:
         """Return every document left in `processing` back to `pending` (R-ING-04)."""
-        with psycopg.connect(self.maintenance_conninfo) as connection:
-            cursor = connection.execute(
-                "UPDATE document SET status = 'pending' WHERE status = 'processing'"
-            )
+        if self.tenant_ids is not None and not self.tenant_ids:
+            return 0
+        with psycopg.connect(
+            self.maintenance_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            if self.tenant_ids is None:
+                cursor = connection.execute(
+                    "UPDATE document SET status = 'pending' WHERE status = 'processing'"
+                )
+            else:
+                cursor = connection.execute(
+                    "UPDATE document SET status = 'pending' "
+                    "WHERE status = 'processing' AND tenant_id = ANY(%s::uuid[])",
+                    (list(self.tenant_ids),),
+                )
             return cursor.rowcount
 
     def run_once(self) -> bool:
-        """Claim and process one pending document; return False when nothing was pending."""
+        """Claim and process one pending document; return False when nothing was processed."""
         claimed = self._claim_next_with_tenant()
         if claimed is None:
             return False
@@ -176,6 +239,9 @@ class Ingestor:
                 self._process_document(tenant_id, document_id)
             except NoTextError:
                 self._mark_failed(tenant_id, document_id, "no_text")
+            except PaidEmbedResting:
+                self._requeue_pending(tenant_id, document_id)
+                return False
             except LimitReached:
                 self._mark_failed(tenant_id, document_id, "limit_reached")
             except ProviderError as exc:
@@ -203,7 +269,9 @@ class Ingestor:
         return tenant_file(self.data_dir, tenant_id, file_path)
 
     def _process_document(self, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
-        with psycopg.connect(self.app_conninfo) as connection:
+        with psycopg.connect(
+            self.app_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
             set_tenant(connection, tenant_id)
             row = connection.execute(
                 "SELECT file_path FROM document WHERE id = %s AND tenant_id = %s",
@@ -242,14 +310,37 @@ class Ingestor:
             raise ProviderError(f"embed returned {len(vectors)} vectors for {len(chunks)} chunks")
         encoded_vectors = [_vector_literal(vector) for vector in vectors]
 
-        with psycopg.connect(self.app_conninfo) as connection:
+        with psycopg.connect(
+            self.app_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
             set_tenant(connection, tenant_id)
+            # Lock the document row before chunk rows (same order as _mark_failed).
+            cursor = connection.execute(
+                """
+                UPDATE document
+                SET status = 'ready',
+                    page_count = %s,
+                    char_count = %s,
+                    failure_reason = NULL
+                WHERE id = %s AND tenant_id = %s AND status = 'processing'
+                """,
+                (page_count, char_count, document_id, tenant_id),
+            )
+            if cursor.rowcount == 0:
+                connection.rollback()
+                logger.warning(
+                    "Skipping ready write for document %s (tenant_id=%s): no longer processing",
+                    document_id,
+                    tenant_id,
+                    extra={"tenant_id": str(tenant_id), "document_id": str(document_id)},
+                )
+                return
             connection.execute(
                 "DELETE FROM chunk WHERE document_id = %s AND tenant_id = %s",
                 (document_id, tenant_id),
             )
-            with connection.cursor() as cursor:
-                cursor.executemany(
+            with connection.cursor() as chunk_cursor:
+                chunk_cursor.executemany(
                     """
                     INSERT INTO chunk (
                         tenant_id, document_id, page, ordinal, text, embedding, embedding_model
@@ -269,30 +360,46 @@ class Ingestor:
                         for chunk, vector_sql in zip(chunks, encoded_vectors, strict=True)
                     ],
                 )
-            connection.execute(
-                """
-                UPDATE document
-                SET status = 'ready',
-                    page_count = %s,
-                    char_count = %s,
-                    failure_reason = NULL
-                WHERE id = %s AND tenant_id = %s
-                """,
-                (page_count, char_count, document_id, tenant_id),
-            )
 
     def _mark_failed(self, tenant_id: uuid.UUID, document_id: uuid.UUID, reason: str) -> None:
-        with psycopg.connect(self.app_conninfo) as connection:
+        with psycopg.connect(
+            self.app_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
             set_tenant(connection, tenant_id)
+            cursor = connection.execute(
+                "UPDATE document SET status = 'failed', failure_reason = %s "
+                "WHERE id = %s AND tenant_id = %s AND status = 'processing'",
+                (reason, document_id, tenant_id),
+            )
+            if cursor.rowcount == 0:
+                connection.rollback()
+                return
             connection.execute(
                 "DELETE FROM chunk WHERE document_id = %s AND tenant_id = %s",
                 (document_id, tenant_id),
             )
-            connection.execute(
-                "UPDATE document SET status = 'failed', failure_reason = %s "
-                "WHERE id = %s AND tenant_id = %s",
-                (reason, document_id, tenant_id),
+
+    def _requeue_pending(self, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        with psycopg.connect(
+            self.app_conninfo, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            set_tenant(connection, tenant_id)
+            cursor = connection.execute(
+                "UPDATE document SET status = 'pending' "
+                "WHERE id = %s AND tenant_id = %s AND status = 'processing'",
+                (document_id, tenant_id),
             )
+            if cursor.rowcount == 0:
+                connection.rollback()
+
+
+def _worker_error_detail(ingestor: Ingestor, exc: Exception) -> str:
+    secrets = tuple(
+        value
+        for attr in ("maintenance_conninfo", "app_conninfo")
+        if isinstance(value := getattr(ingestor, attr, None), str) and value
+    )
+    return redact_text(f"{type(exc).__name__}: {exc}", *secrets)
 
 
 def run_worker(
@@ -301,20 +408,31 @@ def run_worker(
     poll_seconds: float,
 ) -> None:
     """Recover interrupted documents once, then run `ingestor.run_once` until stopped (D-025)."""
-    if isinstance(poll_seconds, bool) or not math.isfinite(poll_seconds) or poll_seconds <= 0:
+    if (
+        isinstance(poll_seconds, bool)
+        or not math.isfinite(poll_seconds)
+        or poll_seconds <= 0
+        or poll_seconds > threading.TIMEOUT_MAX
+    ):
         raise ValueError("poll_seconds must be a positive finite number")
     if stop.is_set():
         return
     try:
         ingestor.recover_interrupted()
-    except Exception:
-        logger.exception("Ingestion worker failed to recover interrupted documents")
+    except Exception as exc:
+        logger.error(
+            "Ingestion worker failed to recover interrupted documents: %s",
+            _worker_error_detail(ingestor, exc),
+        )
         stop.wait(poll_seconds)
     while not stop.is_set():
         try:
             processed = ingestor.run_once()
-        except Exception:
-            logger.exception("Ingestion worker iteration failed")
+        except Exception as exc:
+            logger.error(
+                "Ingestion worker iteration failed: %s",
+                _worker_error_detail(ingestor, exc),
+            )
             stop.wait(poll_seconds)
             continue
         if not processed:

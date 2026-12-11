@@ -1,4 +1,4 @@
-"""AI provider layer: answer slots and embeddings (architecture 7, D-016, D-017, D-021, D-034)."""
+"""AI provider layer: answer slots and embeddings (arch 7, D-016, D-017, D-021, D-034, D-037)."""
 
 import http.client
 import json
@@ -261,6 +261,10 @@ class LimitReached(Exception):
     """A spending cap blocks the call (R-LLM-03)."""
 
 
+class PaidEmbedResting(LimitReached):
+    """The paid embedding key is resting after a call with no answer (D-037)."""
+
+
 class ProviderError(Exception):
     """The provider did not give a usable answer."""
 
@@ -499,6 +503,7 @@ class ProviderLayer:
         self.now = now
         self.environ = environ
         self._resting_until: dict[str, datetime] = {}
+        self._paid_embed_resting_until: datetime | None = None
         self._turn = 0
         self._lock = threading.Lock()
 
@@ -512,6 +517,16 @@ class ProviderLayer:
         with self._lock:
             current = self._resting_until.get(slot.name)
             self._resting_until[slot.name] = max(until, current) if current else until
+
+    def _is_paid_embed_resting(self, now: datetime) -> bool:
+        with self._lock:
+            until = self._paid_embed_resting_until
+        return until is not None and now < until
+
+    def _rest_paid_embed(self, until: datetime) -> None:
+        with self._lock:
+            current = self._paid_embed_resting_until
+            self._paid_embed_resting_until = max(until, current) if current else until
 
     def _cooldown_end(self, now: datetime) -> datetime:
         return now + timedelta(seconds=self.settings.llm_slot_cooldown_seconds)
@@ -724,7 +739,7 @@ class ProviderLayer:
                 message = f"embedding request failed: {error.detail}"
                 logger.warning("%s", message)
                 raise ProviderError(message) from None
-        vectors, cost = self._paid_embed([text], now)
+        vectors, cost = self._paid_embed([text], self.now())
         return EmbedResult(vectors[0], "paid", cost / MICRO_USD)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -742,6 +757,8 @@ class ProviderLayer:
             message = "EMBED_PAID_API_KEY is not set"
             logger.warning("%s", message)
             raise ProviderError(message)
+        if self._is_paid_embed_resting(now):
+            raise PaidEmbedResting("paid embedding key resting")
         reserved = _micro(_estimate_tokens(texts) * self.settings.embed_paid_price_in)
         if not self._reserve(reserved, now):
             raise LimitReached("paid spending cap")
@@ -758,7 +775,9 @@ class ProviderLayer:
         try:
             vectors, tokens = self._embed_call(key, texts)
         except _Unavailable as error:
-            if reserved and not error.no_answer:
+            if error.no_answer:
+                self._rest_paid_embed(self._cooldown_end(self.now()))
+            elif reserved:
                 self.store.adjust_paid(-reserved, now)
             message = f"embedding request failed: {error}"
             logger.warning("%s", message)

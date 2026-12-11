@@ -67,7 +67,10 @@ def test_the_worker_loop_survives_an_exception_and_keeps_going(caplog):
         run_worker(ingestor, stop, poll_seconds=5)
 
     assert ingestor.runs == 3
-    assert any(record.exc_info for record in caplog.records)
+    # T-033a: the error is logged redacted and without a traceback.
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert any("RuntimeError: database went away" in record.getMessage() for record in errors)
+    assert not any(record.exc_info for record in errors)
 
 
 def test_the_worker_loop_recovers_interrupted_documents_once_and_waits_when_idle():
@@ -191,8 +194,6 @@ def test_the_api_container_receives_the_provider_and_route_keys(key):
     assert f"      {key}: ${{{key}" in api_service()
 
 
-def test_the_api_container_gets_no_maintenance_credentials():
-    service = api_service()
-
-    assert "MAINTENANCE" not in service
-    assert "DATABASE_URL_ADMIN" not in service
+def test_the_api_container_gets_no_admin_credentials():
+    # The maintenance URL is now passed for the worker (D-037 point 2, test_worker_config.py).
+    assert "DATABASE_URL_ADMIN" not in api_service()

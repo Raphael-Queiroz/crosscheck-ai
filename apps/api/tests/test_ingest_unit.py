@@ -78,7 +78,7 @@ class _FakeDb:
         self._clock += timedelta(seconds=1)
         return ts
 
-    def connect(self, conninfo: str):
+    def connect(self, conninfo: str, **_kwargs):
         if conninfo not in (MAINT_URL, APP_URL):
             raise AssertionError(f"unexpected conninfo: {conninfo}")
         self.connections_opened.append(conninfo)

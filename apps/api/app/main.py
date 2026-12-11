@@ -1,11 +1,13 @@
 import logging
+import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -13,9 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, get_worker_settings
 from app.db import CONNECT_TIMEOUT_SECONDS, ping
 from app.files import RedactFileTokens, read_file_token, signed_url, tenant_file
+from app.ingest import Ingestor, run_worker
 from app.logs import configure_logging, tenant_scope
 from app.pipeline import answer_question
 from app.pipeline import summarize_usage as _summarize_usage
@@ -31,7 +34,44 @@ if not any(isinstance(f, RedactFileTokens) for f in logging.getLogger("uvicorn.a
     logging.getLogger("uvicorn.access").addFilter(RedactFileTokens())
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="API")
+_DepResult = TypeVar("_DepResult")
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Start the background ingestion worker for the life of the API process (D-037)."""
+
+    def resolve(dep: Callable[[], _DepResult]) -> _DepResult:
+        return application.dependency_overrides.get(dep, dep)()
+
+    worker_settings = resolve(get_worker_settings)
+    settings = resolve(get_settings)
+    providers = resolve(get_providers)
+    ingestor = Ingestor(
+        worker_settings.database_url_maintenance,
+        settings.database_url,
+        data_dir=settings.data_dir,
+        embed=providers.embed_documents,
+        embedding_model=providers.settings.embed_model,
+        chunk_chars=settings.chunk_chars,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    stop_event = threading.Event()
+    worker = threading.Thread(
+        target=run_worker,
+        args=(ingestor, stop_event, worker_settings.worker_poll_seconds),
+        name="ingest-worker",
+        daemon=True,
+    )
+    worker.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        worker.join()
+
+
+app = FastAPI(title="API", lifespan=lifespan)
 
 
 class HealthResponse(BaseModel):

@@ -1,3 +1,4 @@
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
@@ -90,3 +91,31 @@ class Settings(IndexingSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class WorkerSettings(BaseSettings):
+    """Settings used only by the API's background ingestion worker thread (D-037)."""
+
+    database_url_maintenance: str = Field(repr=False)
+    worker_poll_seconds: float = Field(
+        default=2, gt=0, le=threading.TIMEOUT_MAX, allow_inf_nan=False
+    )
+
+    @field_validator("database_url_maintenance")
+    @classmethod
+    def maintenance_url_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("worker_poll_seconds", mode="before")
+    @classmethod
+    def reject_bool_poll_seconds(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be a number")
+        return value
+
+
+@lru_cache
+def get_worker_settings() -> WorkerSettings:
+    return WorkerSettings()

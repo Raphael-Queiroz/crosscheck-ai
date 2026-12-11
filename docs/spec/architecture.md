@@ -192,6 +192,7 @@ Every limit is a key. The defaults below are development defaults; production va
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | — | Use Cloudflare's documented test keys in development and CI |
 | `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` | — | `app` and `maintenance` roles |
 | `DATA_DIR` | `/data` | Root of tenant files |
+| `WORKER_POLL_SECONDS` | 2 | Wait of the ingestion worker when it finds no work or after an error (D-037) |
 
 ## 10. Evaluation files
 

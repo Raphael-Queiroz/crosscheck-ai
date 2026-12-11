@@ -214,7 +214,12 @@ def test_run_worker_survives_exception_in_recover_interrupted(caplog):
 
     assert runs == 1
     assert stop.waits == [3.0]
-    assert any(record.exc_info for record in caplog.records)
+    assert any(
+        record.levelno == logging.ERROR
+        and "RuntimeError: db unavailable at startup" in record.getMessage()
+        and record.exc_info is None
+        for record in caplog.records
+    )
 
 
 def test_run_worker_skips_run_once_if_stopped_during_recovery():
