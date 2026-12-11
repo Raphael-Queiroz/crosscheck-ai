@@ -1,6 +1,6 @@
 # T-033 — Free trial API: create, upload validation
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
