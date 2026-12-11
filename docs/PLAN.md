@@ -133,12 +133,14 @@ Done when: every journey works at 360 px and 1440 px.
 | T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | done | 0 |
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | done | 0 |
 | T-033a | Ingestion worker inside the API, paid embedding rest, shared `data/` folder (D-037) | R-ING-04, R-ING-06, R-LLM-03, R-TEN-05 | yes | done | 0 |
-| T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | todo | 0 |
+| T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | approved | 0 |
 | T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
 | T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
 | T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
 
 Owner (2026-12-11): T-033 is split in two (D-037). T-033a moves the worker into the API process and takes the "For T-033" notes of M2 (worker, maintenance credential, `ready`/`failed` only from `processing`, seed limited to its own tenants, paid embedding rest); T-033 keeps the trial routes. For T-034: test `SBX_MAX_CHARS_PER_PAGE` with real dense PDFs. For T-040: the PDF reader is one for the whole API process (D-037 point 6), so one visitor can keep it busy with back-to-back uploads. For T-033 and M5 (T-033a spec check): the `api` container runs as a non-root user, so on a Linux host it may not be able to write into the bind-mounted `./data` folder; check it before trial uploads write there.
+
+From the T-033 spec check (2026-12-11): (1) for the next task that touches `app/ingest.py`: a PDF whose extracted text holds NUL characters passes the trial upload checks, is embedded on the paid key, and then fails at `INSERT INTO chunk`; strip NUL before chunking. (2) For T-034: a trial belongs to the visitor that created it, and a new visitor token is a new visitor, so the `/try` page should ask for a fresh visitor token just before it creates a trial (T-033 spec, point 8).
 
 Open minors from the T-030 review (2026-12-09), for the next task that touches each file: (1) `apps/web/lib/widget-strings.ts` `formatUsage`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings of `ui-brief.md`; (2) `apps/web/proxy.ts`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (none in use today; fix before an `API_URL` with a path, M5 at the latest); (3) `apps/web/app/embed/[key]/page.tsx`: a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary instead of a 5xx, because `cacheComponents` streams the shell first (the key name is logged).
 
