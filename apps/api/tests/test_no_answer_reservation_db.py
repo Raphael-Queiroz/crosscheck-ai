@@ -9,6 +9,7 @@ import pytest
 from app.providers import (
     MICRO_USD,
     LimitReached,
+    PaidEmbedResting,
     PgUsageStore,
     ProviderError,
     TransportError,
@@ -134,9 +135,11 @@ def test_pg_paid_embedding_no_answer_keeps_reservation_while_http_error_releases
         providers_.embed_documents(batch)
     assert store.paid_spent_micro_usd(T0) == reserved
 
-    # Next batch is blocked by the cap without a provider call.
-    with pytest.raises(LimitReached):
+    # Next batch after cooldown is blocked by the daily cap (not the rest) without a provider call.
+    clock.advance(COOLDOWN + 1)
+    with pytest.raises(LimitReached) as raised:
         providers_.embed_documents(batch)
+    assert not isinstance(raised.value, PaidEmbedResting)
     assert len(transport.calls) == 2
     assert store.paid_spent_micro_usd(T0) == reserved
     assert store.paid_spent_micro_usd(T0) <= cap_micro
@@ -160,8 +163,10 @@ def test_pg_embed_query_free_to_paid_no_answer_persists_and_blocks_next(store):
 
     with pytest.raises(ProviderError):
         providers_.embed_query(question)
-    with pytest.raises(LimitReached):
+    clock.advance(COOLDOWN + 1)
+    with pytest.raises(LimitReached) as raised:
         providers_.embed_query(question)
+    assert not isinstance(raised.value, PaidEmbedResting)
 
     assert keys_used(transport) == [
         ENV["EMBED_API_KEY"],
@@ -226,34 +231,34 @@ def test_pg_concurrent_paid_embedding_no_answers_never_exceed_daily_cap(store):
     reserved = _measure_embed_reservation(batch)
     cap_micro = allowed * reserved + reserved // 2
     clock = Clock(T0)
+    config = settings([slot("a")], paid_daily_cap_usd=cap_micro / MICRO_USD)
 
     def handler(*_):
         raise TransportError("TimeoutError")
 
-    providers_, transport = layer(
-        settings([slot("a")], paid_daily_cap_usd=cap_micro / MICRO_USD),
-        handler,
-        store=store,
-        clock=clock,
-    )
+    # Separate ProviderLayer per thread over the shared PgUsageStore so the paid-key rest does
+    # not mask the Postgres daily-cap atomicity check.
+    worker_pairs = [layer(config, handler, store=store, clock=clock) for _ in range(worker_count)]
 
     barrier = threading.Barrier(worker_count, timeout=5)
     outcomes: list[str] = []
     errors: list[BaseException] = []
 
-    def worker():
+    def worker(providers_):
         try:
             barrier.wait()
             try:
                 providers_.embed_documents(batch)
             except ProviderError:
                 outcomes.append("provider_error")
+            except PaidEmbedResting as exc:
+                errors.append(exc)
             except LimitReached:
                 outcomes.append("limit_reached")
         except BaseException as exc:  # pragma: no cover - surfaced by assertion below
             errors.append(exc)
 
-    threads = [threading.Thread(target=worker) for _ in range(worker_count)]
+    threads = [threading.Thread(target=worker, args=(p,)) for p, _ in worker_pairs]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -262,6 +267,6 @@ def test_pg_concurrent_paid_embedding_no_answers_never_exceed_daily_cap(store):
     assert errors == []
     assert outcomes.count("provider_error") == allowed
     assert outcomes.count("limit_reached") == worker_count - allowed
-    assert len(transport.calls) == allowed
+    assert sum(len(transport.calls) for _, transport in worker_pairs) == allowed
     assert store.paid_spent_micro_usd(T0) == allowed * reserved
     assert store.paid_spent_micro_usd(T0) <= cap_micro

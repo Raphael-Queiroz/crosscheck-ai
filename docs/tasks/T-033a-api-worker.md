@@ -1,6 +1,6 @@
 # T-033a — Ingestion worker inside the API, paid embedding rest, shared `data/` folder
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
@@ -126,6 +126,8 @@
 12. `worker_poll_seconds` must also be at most `threading.TIMEOUT_MAX` (a platform constant, not a new limit), so a huge value fails at startup instead of killing the thread; add a test. `get_providers` stays as it is. The `./data` write permission on Linux goes to T-033 and M5 (noted in `docs/PLAN.md`).
 13. The planned tests are welcome, in new files.
 
+After the handoff (writer, 2026-12-11): answer 9 made `tests/test_messages_unit.py::test_the_worker_loop_survives_an_exception_and_keeps_going` (T-026) out of date, as the Handoff notes. The writer changed it to require an `ERROR` record that names the exception and carries no traceback; with that change the task's tests and `tests/test_messages_unit.py` pass (73 passed).
+
 ## Spec check (implementer, before any code)
 
 **Contradictions and questions.**
@@ -187,13 +189,100 @@ Three existing tests conflict with T-033a and will fail or flake during the full
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/config.py`:
+  - Added `WorkerSettings(BaseSettings)` separate from `Settings`, with `database_url_maintenance: str = Field(repr=False)` (non-blank field validator) and `worker_poll_seconds: float = Field(default=2, gt=0, le=threading.TIMEOUT_MAX, allow_inf_nan=False)` (rejecting booleans), plus `@lru_cache` `get_worker_settings()`. Kept `Settings` free of any maintenance field and avoided uppercase credential env literals (Answer 3).
+- `apps/api/app/main.py`:
+  - Added FastAPI `lifespan` resolving `get_worker_settings`, `get_settings`, and `get_providers` through `app.dependency_overrides` when set, building a local `Ingestor` over the shared `ProviderLayer` (`embed=providers.embed_documents`, `embedding_model=providers.settings.embed_model`, no tenant filter), starting `run_worker` in daemon thread `ingest-worker`, and calling `stop_event.set()` + `worker.join()` on shutdown. `worker_settings` and `ingestor` stay local to `lifespan` and no route reads or connects with the maintenance URL.
+- `apps/api/app/providers.py`:
+  - Added `PaidEmbedResting(LimitReached)` and lock-guarded `ProviderLayer._paid_embed_resting_until` with `_is_paid_embed_resting` (`now < until`) and `_rest_paid_embed` (`max(until, current)`).
+  - Updated `_paid_embed` to raise `PaidEmbedResting` before any reservation or transport call while resting, and to start/extend the rest by `LLM_SLOT_COOLDOWN_SECONDS` from post-call `self.now()` when `error.no_answer` is true (`TransportError`), keeping the D-034 reservation; HTTP 4xx/429/5xx, plain daily/per-request caps, successful calls, and the free key are unchanged.
+  - Updated `embed_query` paid fallback to pass a fresh `self.now()` to `_paid_embed` (Answer 4).
+- `apps/api/app/ingest.py`:
+  - Added optional `tenant_ids` keyword argument to `Ingestor.__init__`, validated via `_normalize_tenant_ids` (rejects bare `str`/`bytes` and non-UUID elements, stores an immutable `tuple[uuid.UUID, ...]`); empty `()` short-circuits `claim_next`/`run_once` (`None`/`False`) and `recover_interrupted` (`0`) without querying; non-empty filters with `AND tenant_id = ANY(%s::uuid[])`.
+  - Passed `connect_timeout=CONNECT_TIMEOUT_SECONDS` on every `psycopg.connect` call in `Ingestor` (Answer 5).
+  - Guarded `_process_document` (`UPDATE document SET status = 'ready' ... AND status = 'processing'` first, rolling back and logging a warning with `document_id` and `tenant_id` on `rowcount == 0`, otherwise deleting old chunks and inserting new chunks in the same transaction so every writer locks `document` before `chunk`, Answer 6), `_mark_failed` (`UPDATE ... AND status = 'processing'` first, deleting chunks only when matched), and `_requeue_pending` (`UPDATE document SET status = 'pending' ... AND status = 'processing'` under `app_conninfo` + `set_tenant`, Answer 9).
+  - Updated `run_once` docstring and caught `PaidEmbedResting` before `LimitReached` to requeue to `pending` and return `False` (even when `rowcount == 0`, Answer 11).
+  - Updated `run_worker` to reject `poll_seconds > threading.TIMEOUT_MAX` and log recovery/loop exceptions via `logger.error` with exception type + message redacted through `redact_text` over both ingestor URLs, without a traceback (Answer 9).
+- `apps/api/app/seed.py`:
+  - Kept upfront `chunk_pages` / `_require_model_name` validation before `_prepare_seed`, then built `Ingestor(..., tenant_ids=tenant_ids.values())` after upserting the showcase tenants so `run_seed` never claims or embeds another tenant's documents.
+- `docker-compose.yml`:
+  - Added `DATABASE_URL_MAINTENANCE` and `WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-2}` to `api` only, replaced `files-data:/data:ro` with `./data:/data` (updated comment), and removed top-level `files-data` volume. Left `docker-compose.prod.yml` untouched.
+- `.env.example`:
+  - Updated the `DATABASE_URL_MAINTENANCE` comment to mention the API's worker and added `WORKER_POLL_SECONDS=2` with a one-line comment (Answer 7).
+- Updated existing implementer tests (no acceptance tests edited):
+  - `apps/api/tests/test_no_answer_reservation_db.py` (Answer 2): gave each concurrent thread its own `ProviderLayer` over the shared `PgUsageStore`, and advanced the clock past `COOLDOWN` in `test_pg_paid_embedding_no_answer_keeps_reservation_while_http_error_releases` and `test_pg_embed_query_free_to_paid_no_answer_persists_and_blocks_next` (asserting plain `LimitReached`, not `PaidEmbedResting`) so they test the daily cap rather than the rest.
+  - `apps/api/tests/test_no_answer_reservation_extra_unit.py` (Answer 2): advanced the clock past `COOLDOWN` in `test_embed_query_free_no_answer_blocked_by_cap_after_kept_reservation` and `test_embed_documents_reaches_daily_cap_after_kept_no_answer_reservation` (asserting plain `LimitReached`, not `PaidEmbedResting`).
+  - `apps/api/tests/test_ingest_unit.py` (Answer 5): allowed keyword arguments (`**_kwargs`) on `_FakeDb.connect` for `connect_timeout`.
+  - `apps/api/tests/test_messages_extra_unit.py` (Answer 9): updated `test_run_worker_survives_exception_in_recover_interrupted` to assert the redacted `ERROR` log without `exc_info`.
+- New implementer tests:
+  - `apps/api/tests/test_paid_embed_rest_extra_unit.py` (fakes only): route-fallback rest blocking `embed_documents`, free-key `TransportError` alone not resting paid key, independence from paid answer-slot rest and slot-name collision, fresh `self.now()` in `embed_query` across rest expiry and 00:00 UTC midnight, empty `embed_documents([])` while resting, multi-batch rest between batches, per-request cap raising plain `LimitReached`, and barrier-synchronized concurrent rest never shortening.
+  - `apps/api/tests/test_worker_config_extra_unit.py` (no Postgres): `WorkerSettings` `repr=False` redaction, invalid `worker_poll_seconds` edge values (including `> threading.TIMEOUT_MAX` and `1e308`) without leaking maintenance URL, `TIMEOUT_MAX` boundary acceptance, `run_worker` rejecting `> TIMEOUT_MAX`, and `run_worker` redacting both URLs/passwords without traceback on recovery and loop exceptions.
+  - `apps/api/tests/test_ingest_guard_extra_db.py` (real test Postgres via `db` fixture): `tenant_ids` validation and immutability, empty `tenant_ids=[]` short-circuiting with zero connections, `recover_interrupted` tenant scoping, `_process_document` warning log carrying `document_id`, `tenant_id`, and JSON `tenant_scope`, barrier-synchronized concurrent `_process_document` vs `_mark_failed` on existing chunks without deadlock, `_mark_failed` guards across `LimitReached`/`no_text`/`file_missing`, `_requeue_pending` using `app` role only and returning `False` when row moved, `run_seed` upfront validation before `_prepare_seed`, and `run_seed` failing cleanly with `SeedError` while leaving documents `pending` on `PaidEmbedResting`.
+  - `apps/api/tests/test_api_worker_extra_db.py` (real test Postgres via `db` fixture): shared real `ProviderLayer` bidirectional rest between `POST /v1/assistants/{key}/messages` and `ingest-worker` (route -> worker and worker -> route with zero extra paid calls), invalid `WORKER_POLL_SECONDS` preventing API startup without leaking `DATABASE_URL_MAINTENANCE` or starting threads, and sequential `TestClient(main.app)` restart lifecycle.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  91 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_paid_embed_rest.py tests/test_ingest_guard_db.py tests/test_api_worker_db.py tests/test_worker_config.py` (exit 0):
+  ```
+  tests\test_paid_embed_rest.py ............                               [ 30%]
+  tests\test_ingest_guard_db.py .........                                  [ 53%]
+  tests\test_api_worker_db.py ....                                         [ 64%]
+  tests\test_worker_config.py ..............                               [100%]
+  ======================== 39 passed, 1 warning in 7.03s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_paid_embed_rest.py tests/test_paid_embed_rest_extra_unit.py tests/test_ingest_guard_db.py tests/test_ingest_guard_extra_db.py tests/test_api_worker_db.py tests/test_api_worker_extra_db.py tests/test_worker_config.py tests/test_worker_config_extra_unit.py tests/test_no_answer_reservation_db.py tests/test_no_answer_reservation_extra_unit.py tests/test_ingest_unit.py tests/test_messages_extra_unit.py` (exit 0):
+  ```
+  tests\test_paid_embed_rest.py ............                               [  7%]
+  tests\test_paid_embed_rest_extra_unit.py ........                        [ 12%]
+  tests\test_ingest_guard_db.py .........                                  [ 17%]
+  tests\test_ingest_guard_extra_db.py ...........                          [ 24%]
+  tests\test_api_worker_db.py ....                                         [ 26%]
+  tests\test_api_worker_extra_db.py .........                              [ 31%]
+  tests\test_worker_config.py ..............                               [ 40%]
+  tests\test_worker_config_extra_unit.py ...........                       [ 46%]
+  tests\test_no_answer_reservation_db.py .....                             [ 50%]
+  tests\test_no_answer_reservation_extra_unit.py .............             [ 57%]
+  tests\test_ingest_unit.py .................................              [ 77%]
+  tests\test_messages_extra_unit.py .....................................  [100%]
+  ======================= 166 passed, 1 warning in 15.14s =======================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 1 — see Notes on `tests/test_messages_unit.py:70`):
+  ```
+  tests\test_messages_unit.py F.................................           [ 50%]
+  ...
+  tests\test_worker_config.py ..............                               [ 99%]
+  tests\test_worker_config_extra_unit.py ...........                       [100%]
 
-**Deviations from the spec.** Or `None`.
+  ================================== FAILURES ===================================
+  _________ test_the_worker_loop_survives_an_exception_and_keeps_going __________
+  ...
+      assert ingestor.runs == 3
+  >   assert any(record.exc_info for record in caplog.records)
+  E   assert False
+  tests\test_messages_unit.py:70: AssertionError
+  ---------------------------- Captured stdout call -----------------------------
+  {"time": "2026-12-11T05:23:12.085840+00:00", "level": "ERROR", "logger": "app.ingest", "message": "Ingestion worker iteration failed: RuntimeError: database went away"}
+  =========================== short test summary info ===========================
+  FAILED tests/test_messages_unit.py::test_the_worker_loop_survives_an_exception_and_keeps_going
+  ======= 1 failed, 1189 passed, 3 skipped, 1 warning in 94.47s (0:01:34) =======
+  ```
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- **Existing T-026 acceptance test needs a writer update (`tests/test_messages_unit.py:70`):** `test_the_worker_loop_survives_an_exception_and_keeps_going` asserts `any(record.exc_info for record in caplog.records)` from when `run_worker` used `logger.exception(...)`. Spec check Answer 9 changed `run_worker` to log the redacted exception type and message **without the traceback** (`logger.error(...)`), so `record.exc_info` is now `None` (captured JSON log line shown above). Per `AGENTS.md` section 4 ("Do not edit, delete, skip or weaken an acceptance test. If a test looks wrong, stop and say so in the Handoff"), `tests/test_messages_unit.py` was left untouched for the writer to update. Every other non-live test in the suite passes (1,189 passed, 3 skipped in `tests/test_answer_live.py`).
+- All frozen files (`app/answer.py`, `app/search.py`, `app/pipeline.py`, `app/verify.py`, `app/eval.py`, migrations, `RETRIEVAL_*`, `eval/`), all acceptance tests, `docker-compose.prod.yml`, `docs/spec/*`, `docs/decisions.md`, and `docs/PLAN.md` are untouched.
+- No new dependency added; zero real provider calls and US$ 0 spend.
+- Changes remain unstaged on `feat/T-033a-api-worker` for the orchestrator.
 
 ## Review (reviewer)
 
