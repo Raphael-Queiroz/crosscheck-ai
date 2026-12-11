@@ -1,6 +1,6 @@
 # T-032 — Home and the two showcase sites
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -75,6 +75,8 @@ Failure check by the writer (2026-12-10, before any implementation): 15 of the 1
 - The external demo page on another origin (T-036).
 
 ## Spec check (implementer, before any code)
+
+No questions. Checked against `docs/spec/ui-brief.md` (sections 1, 6, 7), `docs/decisions.md` (D-035 point 3, D-036), `docs/spec/requirements.md` (`R-UI-01`, `R-UI-02`, `R-UI-06`), `seed/tenants.yaml`, `apps/web/tests/home.spec.ts`, `apps/web/tests/embed-details.spec.ts`, the existing `apps/web` code, and the Next.js 16.5.0 docs in `apps/web/node_modules/next/dist/docs/` (route groups/multiple root layouts, `searchParams` under `cacheComponents: true`, and `<script async>` handling); no contradictions or ambiguities found.
 
 ## Handoff (implementer)
 
