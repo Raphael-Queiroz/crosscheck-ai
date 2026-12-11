@@ -1,6 +1,6 @@
 # T-033a — Ingestion worker inside the API, paid embedding rest, shared `data/` folder
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
@@ -286,15 +286,39 @@ None.
 
 ## Review (reviewer)
 
+Reviewed by Claude Code on 2026-12-11, in a new session, from `git diff main...HEAD` (8 commits).
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-ING-04` | | |
-| `R-ING-06` | | |
-| `R-LLM-03` | | |
-| `R-TEN-05` | | |
+| `R-ING-04` | pass | `app/main.py` `lifespan` starts `run_worker` in daemon thread `ingest-worker` and does `stop_event.set()` then `join()` on exit; `run_worker` calls `recover_interrupted` once. `test_api_worker_db.py::test_worker_in_the_api_indexes_and_only_it_uses_the_maintenance_role` (a `pending` and an interrupted `processing` document become `ready`, no thread left) passes. |
+| `R-ING-06` | pass | `app/seed.py` builds `Ingestor(..., tenant_ids=tenant_ids.values())` after the tenant upsert; `app/ingest.py` filters claim and recovery with `tenant_id = ANY(%s::uuid[])`, and an empty tuple runs no query. The seed never calls `recover_interrupted`; its `--retry-failed` reset touches only its own document ids. `test_seed_does_not_index_another_tenants_pending_document` and `test_ingestor_limited_to_tenants_claims_only_their_documents` pass. |
+| `R-LLM-03` | pass | `app/providers.py` `_paid_embed`: rest check before `_reserve` and before any transport call; the rest is set only when `error.no_answer`, from `self.now()` after the call, with `max` under `self._lock`. HTTP errors still release the reservation; success path unchanged. The daily cap still holds under simultaneous calls: `test_pg_concurrent_paid_embedding_no_answers_never_exceed_daily_cap` (six threads, one layer each over the shared `PgUsageStore`) passed five runs in a row, and the cap tests now advance past `COOLDOWN` and assert a plain `LimitReached`. |
+| `R-TEN-05` | pass | `WorkerSettings` is a separate class with `database_url_maintenance` `repr=False`; `Settings` has no maintenance field. `worker_settings` and `ingestor` stay local to `lifespan` (not on `app.state`, not in a dependency). Worker errors are logged through `redact_text` with both URLs, without a traceback. The acceptance test records every `maintenance` connection and finds only `ingest-worker`; `tests/test_isolation.py` passes untouched. In compose only `api` gets `DATABASE_URL_MAINTENANCE`. |
 
-**Commands run by the reviewer.** With the tail of the output.
+D-037 points for this task: (1) `./data:/data` read-write, `files-data` removed — pass (`docker-compose.yml`); (2) worker in the API, maintenance URL for `api` only, `WORKER_POLL_SECONDS` default 2 in config, compose, `.env.example` and architecture section 9 — pass; (3) rest of `LLM_SLOT_COOLDOWN_SECONDS`, refused before reservation, question gets `limit_reached` (subclass of `LimitReached`, no pipeline change), document back to `pending`, the no-answer call keeps its reservation and its document ends `embedding_failed` — pass.
 
-**Findings.**
+Spec check answers: 1 — writer's test changes in `75b32ca` only drop what D-037 replaced (`files-data:/data:ro`, `MAINTENANCE` in `api`); `DATA_DIR` and `DATABASE_URL_ADMIN` checks kept — pass. 2 — done as asked (see `R-LLM-03`) — pass. 3 — `test_isolation.py` untouched, no upper-case literal in `config.py`/`main.py` — pass. 4 — `embed_query` passes `self.now()` to the paid fallback; tests across rest end and 00:00 UTC in `test_paid_embed_rest_extra_unit.py` — pass. 5 — `connect_timeout=CONNECT_TIMEOUT_SECONDS` on every `Ingestor` connect; `join()` without timeout — pass. 6 — `UPDATE ... status = 'ready' ... AND status = 'processing'` first, rollback and warning on no match, then chunks — pass. 7 — `WORKER_POLL_SECONDS=2` in `.env.example` — pass. 8 — accepted constraint, written in `AGENTS.md` section 8 — pass. 9 — requeue on the app role under `set_tenant`; field validators only; redacted log without traceback (writer updated `test_messages_unit.py` in `074179a`; the new assertions still require the error record and its message) — pass. 10 — `tenant_ids is not None`, UUID validation, tuple, empty short-circuit, early validation in `run_seed` — pass. 11 — dedicated attribute under the lock, `max`, `now < until`, `run_once` returns `False` after `PaidEmbedResting` — pass. 12 — `le=threading.TIMEOUT_MAX` in `WorkerSettings` and in `run_worker`, with tests — pass. 13 — four new test files — pass.
 
-**Verdict.**
+Freeze: `git diff main...HEAD` touches none of `answer.py`, `search.py`, `pipeline.py`, `verify.py`, `eval.py`, the migrations, `RETRIEVAL_*` or `eval/`. Against the aviation round (`f7acf35`) the only change in those files is the T-027b helper move in `eval.py` already on `main` (imports only); search, prompt and threshold are the same.
+
+What the diff should not contain: no secret, no new dependency, no hard-coded limit (`threading.TIMEOUT_MAX` is a platform constant, answer 12), no model output rendered as HTML. `docs/PLAN.md` adds only the T-033a row and the owner's T-033a note. New tests read no environment file other than `.env.example` (as text) and open no network connection beyond the test Postgres. The implementer did not edit the four acceptance test files (`git show --stat 6251aae`); its edits to its own older tests are the four the Handoff names.
+
+**Commands run by the reviewer.** From `apps/api`, test Postgres at `127.0.0.1:5432`.
+- `uv run ruff check .` — `All checks passed!`
+- `uv run ruff format --check .` — `91 files already formatted`
+- `uv run --env-file ../../.env.test pytest tests/test_api_worker_db.py tests/test_api_worker_extra_db.py tests/test_ingest_guard_db.py tests/test_ingest_guard_extra_db.py tests/test_paid_embed_rest.py tests/test_paid_embed_rest_extra_unit.py tests/test_worker_config.py tests/test_worker_config_extra_unit.py tests/test_no_answer_reservation_db.py tests/test_no_answer_reservation_extra_unit.py` — `96 passed, 1 warning in 13.46s`
+- `uv run --env-file ../../.env.test pytest -k "ingest or seed or messages or no_answer or providers or document_file"` — `458 passed, 735 deselected, 1 warning in 74.49s`
+- `uv run --env-file ../../.env.test pytest tests/test_isolation.py tests/test_messages_unit.py tests/test_document_file.py` — `109 passed, 1 warning in 12.19s`
+- `pytest tests/test_no_answer_reservation_db.py -k concurrent`, five runs — `2 passed, 3 deselected` each time
+- From the repository root, `docker compose build api` — `Image 01-crosscheck-ai-api Built`
+- Full suite not rerun (CLAUDE.md): the Handoff run was before the writer's change of `074179a` and showed only that test failing; CI is the check of the whole suite.
+
+**Findings.** No blocker, no major.
+
+1. `minor` (accepted in answer 11) — While the paid key rests, the worker re-reads and re-chunks the same oldest `pending` PDF once per `WORKER_POLL_SECONDS` (about 30 times in a 60 s rest), with no paid call. T-033 bounds trial file size.
+2. `minor` (accepted in answer 11) — If the rest starts between two batches of one document, the batches already paid are paid again on the next attempt, because the whole document is re-embedded (D-027 point 4). Bounded by the daily cap.
+3. `minor` (accepted in answer 8) — The `status = 'processing'` guard does not stop an ABA race: a second API process, or an API started while `seed` indexes, runs an unfiltered `recover_interrupted` and can take back a document another writer is embedding. Stage 1 runs one API process and the `seed` row of `AGENTS.md` now says to stop `api` first; a claim token would need a migration.
+4. `minor` — A batch over `PAID_MAX_REQUEST_USD` still ends the document `failed` with `limit_reached`, although D-037 point 3 says that reason comes only from the daily cap. Pre-existing and named as unchanged in the spec (point 4); worth a line in a later decision if the per-request cap ever matters for indexing.
+5. `minor` (pre-existing) — `run_once`'s last `except Exception` still uses `logger.exception` with a traceback and no `redact_text`, unlike the `run_worker` logs this task changed. For the next task that touches `app/ingest.py`.
+
+**Verdict.** approved
