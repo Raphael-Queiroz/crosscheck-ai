@@ -1,6 +1,6 @@
 # T-033a — Ingestion worker inside the API, paid embedding rest, shared `data/` folder
 
-- **Status:** spec-ready
+- **Status:** in-progress
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
