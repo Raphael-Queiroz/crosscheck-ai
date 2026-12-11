@@ -1,6 +1,6 @@
 # T-034 — `/try` page
 
-- **Status:** spec-ready
+- **Status:** in-progress (spec check)
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
