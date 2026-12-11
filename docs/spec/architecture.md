@@ -108,6 +108,7 @@ All under `/v1`, called by the web app and the widget. Tenant-scoped routes requ
 | `GET /healthz` | Liveness of API and database |
 | `POST /v1/visitors` | Body: Turnstile token. Returns a visitor token. |
 | `GET /v1/assistants/{key}` | Public config: name, locale, suggested questions, notices |
+| `GET /v1/assistants/{key}/allowed-origins` | No visitor token. The tenant's `allowed_origins`, for the embed page's `frame-ancestors` header (D-035). |
 | `POST /v1/assistants/{key}/messages` | Ask a question (section 5) |
 | `POST /v1/sandboxes` | Create a trial. Body: acceptance flag. Returns its public key and expiry. |
 | `GET /v1/sandboxes/{key}` | Files with status, and budget used |
@@ -135,7 +136,7 @@ Which providers and models fill the slots: `docs/spec/provider-limits.md` (T-002
 
 **Ingestion.** Validate (order in R-SBX-03) → extract text per page → split each page into chunks of about `CHUNK_CHARS` with `CHUNK_OVERLAP` → embed in batches on the paid key (section 7) → store. The worker is a loop inside the API process: it takes one `pending` document at a time with `FOR UPDATE SKIP LOCKED`, and once an hour deletes expired sandboxes.
 
-**Widget.** `GET /widget.js` is plain JavaScript with no dependencies. It reads `data-assistant` from its own tag, adds a launcher, and opens an iframe to `/embed/<key>`. The embed page sends `Content-Security-Policy: frame-ancestors` built from the tenant's `allowed_origins`.
+**Widget.** `GET /widget.js` is plain JavaScript with no dependencies. It reads `data-assistant` from its own tag, adds a launcher, and opens an iframe to `/embed/<key>`. The embed page sends `Content-Security-Policy: frame-ancestors` built from the tenant's `allowed_origins`. The web server reads the list from `GET /v1/assistants/{key}/allowed-origins` on each request; the rules for `*`, `'self'`, invalid entries and failures are in D-035.
 
 ```html
 <script src="https://crosscheck.viewboxlabs.com/widget.js" data-assistant="pk_clinic_demo" async></script>

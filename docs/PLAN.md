@@ -130,7 +130,7 @@ Done when: every journey works at 360 px and 1440 px.
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
 | T-030 | Embed page and chat interface | R-WID-05, R-WID-06, R-ANS-07 | no | done | 0 |
-| T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | todo | 0 |
+| T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | done | 0 |
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | todo | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | todo | 0 |
 | T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
@@ -151,6 +151,8 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 | T-043 | Cleanup of trials and message retention | R-SBX-05 | no | todo | 0 |
 | T-044 | Safe rendering of model output | R-ABU-10 | no | todo | 0 |
 | T-045 | Provider switch drill: pin to paid and back | R-LLM-04 | no | todo | 0 |
+
+Note from T-031 (owner, 2026-12-10): `GET /v1/assistants/{key}/allowed-origins` has no visitor token and needs a per-IP limit; the web server's call to it from `/embed/<key>` (`apps/web/proxy.ts`) has no timeout and no cache.
 
 ## M5 — Live
 
