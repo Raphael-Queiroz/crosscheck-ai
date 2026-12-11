@@ -1,6 +1,6 @@
 # T-031 — `widget.js` loader and allowed origins
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
