@@ -59,7 +59,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | done | 0 |
 | T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | done | 0 |
-| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | ready-for-review | 0 |
+| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
 | T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 | T-029b | Evidence threshold defaults to 0.60, `-1` turns it off (audit A1, D-033) | R-RET-03 | no | done | 0 |
 | T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | done | 0 |
@@ -130,7 +130,7 @@ Done when: every journey works at 360 px and 1440 px.
 | Task | Title | Requirements | Crit | Status | Rounds |
 |---|---|---|---|---|---|
 | T-030 | Embed page and chat interface | R-WID-05, R-WID-06, R-ANS-07 | no | done | 0 |
-| T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | ready-for-review | 0 |
+| T-031 | `widget.js` loader and allowed origins | R-WID-01..04, R-WID-05 (iframe full screen below 480 px) | no | approved | 0 |
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | todo | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | todo | 0 |
 | T-034 | `/try` page | R-SBX-04, R-UI-03 | no | todo | 0 |
@@ -151,6 +151,8 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 | T-043 | Cleanup of trials and message retention | R-SBX-05 | no | todo | 0 |
 | T-044 | Safe rendering of model output | R-ABU-10 | no | todo | 0 |
 | T-045 | Provider switch drill: pin to paid and back | R-LLM-04 | no | todo | 0 |
+
+Note from T-031 (owner, 2026-12-10): `GET /v1/assistants/{key}/allowed-origins` has no visitor token and needs a per-IP limit; the web server's call to it from `/embed/<key>` (`apps/web/proxy.ts`) has no timeout and no cache.
 
 ## M5 — Live
 

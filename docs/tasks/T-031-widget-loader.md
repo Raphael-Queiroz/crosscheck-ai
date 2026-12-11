@@ -1,6 +1,6 @@
 # T-031 — `widget.js` loader and allowed origins
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -209,13 +209,41 @@ None. No acceptance test, `playwright.config.ts`, `fake-api.mjs`, `embed-chat.ts
 
 ## Review (reviewer)
 
+Reviewed with the rigour of a critical task (owner, 2026-12-10): the task opens a tenant route with no visitor token.
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-XXX-00` | pass / fail | file:line or command output |
+| `R-WID-01` | pass | `apps/web/public/widget.js:7-17` reads `data-assistant` from `document.currentScript`; `widget.spec.ts:104` (static page with only the tag) passed. |
+| `R-WID-02` | pass | `widget.js` is one IIFE with no import, global or request of its own; the iframe URL is `<script origin>/embed/<encodeURIComponent(key)>` (`widget.js:20-28`); the only text it writes is the constant label (`widget.js:31-33, 94`); the `message` listener checks `event.source === iframe.contentWindow`, `event.origin === widgetOrigin` and reads only `data.type` (`widget.js:144-155`). No `innerHTML`, nothing from the iframe or the API reaches the host page. |
+| `R-WID-03` (in part) | pass | No cookie or storage write in `widget.js`; `widget.spec.ts:192` (cookies `[]`) and `widget-details.spec.ts` (no globals, no storage, real second origin on `127.0.0.1:<random>` without the LNA flag) passed. |
+| `R-WID-04` | pass | `apps/web/lib/frame-ancestors.ts:2,17-39`, `apps/web/proxy.ts:17-86`; `widget.spec.ts:247` asserts the exact list `['self', HOST_A]`, so origin B is excluded; `*` and `*` inside a list give `frame-ancestors *`. |
+| `R-WID-05` (iframe) | pass | `widget.js:55-72`: 400 × 640, right 16 px at ≥ 480 px; `inset 0`, 100 % below 480 px; `widget.spec.ts:200-245` at 1440, 480, 479 and 360 px with no horizontal scroll passed. |
+| `R-TEN-05` | pass | The new route connects with `settings.database_url` (`app` role), `apps/api/app/main.py:243-245`; no maintenance credentials. |
+| D-035 (1) | pass | `main.py:240-257`: no `VisitorDep`/`tenant_connection`; `resolve_tenant` → `404`; `tenant_scope` + `set_tenant` + `WHERE id = %s`; row gone → `404`; body is only `allowed_origins` (`AllowedOriginsResponse`, `main.py:85-86`). Unknown and expired keys `404` (`test_allowed_origins_db.py`). |
+| D-035 (2) | pass | Header rules in `frame-ancestors.ts`; API `404` → `404` + `'none'`, any other failure → `502` + `'none'` (`proxy.ts:10-15, 30-75`); `widget.spec.ts:282-306` passed, including `; script-src *` and `\r\nX-Evil: 1` entries. |
+| D-035 (3) | pass | `widget.js:31-33` (`/^pt/i` on `<html lang>`); `widget.spec.ts:170,175` and `lang="PT"` in `widget-details.spec.ts` passed. |
+
+**Attack cases checked.**
+1. Route without a token: returns only `allowed_origins` of the tenant whose key resolved; the read is bound by `set_tenant` and `WHERE id`, and `test_each_key_reads_its_own_tenant_even_without_row_level_security` passes as superuser. Unknown and expired keys `404`. Pass.
+2. Key in `/embed/<key>` diverting the server's call: the key is decoded and re-encoded with `encodeURIComponent`, so `/`, `?` and `#` stay escaped; `apiUrl` only sets path and search on the parsed `API_URL`, so the host cannot change (`api-url.ts:13-17`, `widget-details.spec.ts:58`). `.` and `..` cannot reach the proxy: the URL parser already resolves `/embed/%2E%2E` to `/` and `/embed/%2e` to `/embed/` (empty key → `404`); `..%2F..` stays one encoded segment (node probe of `NextRequest` by the reviewer). Pass.
+3. Header injection: the origin regex is anchored and allows no space, `;`, `,`, quote or control character (`frame-ancestors.ts:2`); every error path goes through `embedErrorResponse` with `'none'` (`proxy.ts:10-15`). Pass.
+4. What reaches the web server's log: the key decoded from the URL (`proxy.ts:31,39,51,60,68,74,80`), the status code, the fetch error message and the dropped count; never the response body (`widget-details.spec.ts:164-170`). See the minor finding below on the key.
+5. `widget.js`: see `R-WID-02` above. Pass.
+
+**Acceptance tests.** `a257ce0` (implementer) touches no acceptance test, `fake-api.mjs` or `playwright.config.ts`. The writer's `c387050` does not weaken any: (a) the column-default tenant gets an expiry only so the insert passes `tenant_check`; `allowed_origins` is still left to the column default and the test still expects `[]`. (b) `--disable-features=LocalNetworkAccessChecks` turns off only Chromium's check for a request from a non-local page to a loopback address; it does not change the same-origin policy, the cookie rules or `frame-ancestors` enforcement, so the `R-WID-03` checks (different origin, no cookie) and `R-WID-04` keep their meaning; production hosts load `widget.js` from a public HTTPS origin, where that check does not apply; and `widget-details.spec.ts` passes the second-origin checks without the flag. (c) `openPanel` now also waits for the assistant title: a stricter wait, no assertion removed.
+
+**Diff hygiene.** No new dependency (`package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock` unchanged); no secret; no new limit in code (pixel sizes are ui-brief values, `CONNECT_TIMEOUT_SECONDS` already existed); the tests read no environment file and their network use is `127.0.0.1` only (`fetch` is replaced in the `proxy()` unit tests; `backend.test` is never contacted).
 
 **Commands run by the reviewer.** With the tail of the output.
+- `apps/api`: `uv run --env-file ../../.env.test pytest tests/test_allowed_origins_db.py tests/test_allowed_origins_extra_db.py -v` → `9 passed, 1 warning in 1.63s`.
+- `apps/web`: `npm run lint` → exit 0; `npm run typecheck` → `✓ Types generated successfully`, exit 0.
+- `apps/web`: `npm run test:e2e` (unmodified config, ports 3100/3101 free) → `Running 70 tests using 6 workers` … `70 passed (37.0s)`, T-030 tests included.
+- Repository root: `docker compose build web` → `#17 DONE 1.7s` … `Image 01-crosscheck-ai-web Built`, exit 0; `docker run --rm --entrypoint ls 01-crosscheck-ai-web -l public` → `widget.js` (5083 bytes, owner `node`).
+- Full API suite not rerun (CLAUDE.md, "Reviewing"): the Handoff shows `1 failed, 1111 passed, 3 skipped` before `c387050`; the one failure was the acceptance-test fixture fixed in `c387050`, and both task test files now pass (above). CI is the check of the whole suite.
 
 **Findings.**
-- `blocker` / `major` / `minor` — description, file:line
+- `minor` — Out-of-task change: `a257ce0` moves the T-029 row in `docs/PLAN.md` from `in-progress` to `ready-for-review`, and the Handoff says `docs/PLAN.md` was not modified. T-029 is still in progress (clinic round on 2026-12-11). Restored by the reviewer in the status commit.
+- `minor` — `apps/web/proxy.ts:31,39,51,60,68,74,80` log the key decoded from the request path as is. The key is visitor-controlled: a key holding `%0A`/`%0D` writes a forged log line, and a long one floods the log. It is logged only on the failure paths (API down, non-404 status, bad body, dropped entries), since an unknown key gets `404` without a log. Suggested for the next task that touches `proxy.ts`: log `JSON.stringify(key)` truncated to a fixed length.
+- Not findings, out of scope by the spec and recorded for M4 in `docs/PLAN.md` (owner, 2026-12-10): the route has no rate limit, and the web server's call to it has no timeout and no cache.
 
-**Verdict.** approved | changes-requested
+**Verdict.** approved
