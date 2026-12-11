@@ -1,6 +1,6 @@
 # T-033 — Free trial API: create, upload validation
 
-- **Status:** in-progress
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** yes
 - **Implementer:** AGY
@@ -202,12 +202,77 @@ Six clarifications before coding:
 ## Handoff (implementer)
 
 **What changed.**
+- `apps/api/pyproject.toml`, `apps/api/uv.lock`:
+  - Added `python-multipart` (`0.0.34`, Apache-2.0, D-037 point 4) via `uv add python-multipart` and locked in `uv.lock`. No other dependency added.
+- `apps/api/app/config.py`:
+  - Added the 9 sandbox settings to `Settings` with architecture section 9 defaults (`sbx_max_files=5`, `sbx_max_file_mb=10`, `sbx_max_pages_per_file=40`, `sbx_max_pages_total=100`, `sbx_max_chars_per_page=6000`, `sbx_max_chars_total=300000`, `sbx_ttl_hours=24`, `sbx_parse_timeout_seconds=20`, `global_upload_chars_per_day=5_000_000`), positive validation on every field, boolean rejection on all 9 fields, finite + `le=threading.TIMEOUT_MAX` on `sbx_parse_timeout_seconds`, and `le=POSTGRES_INT_MAX` (`2_147_483_647`) on `global_upload_chars_per_day` (Answer 6). No cross-field check.
+- `.env.example`, `docker-compose.yml`:
+  - Listed all 9 new keys empty (`KEY=`) in `.env.example` with defaults in their one-line comments (Answer 1).
+  - Passed all 9 keys with `${KEY:-default}` to `services.api.environment` in `docker-compose.yml`, and added the Linux uid `10001` / M5 (`T-050`) comment next to `./data:/data` (Spec point 7).
+- `apps/api/app/sandbox.py` (new):
+  - Kept completely free of top-level imports of `app.main`, `psycopg`, `app.db`, `app.tenancy`, `app.providers`, `fastapi`, `pypdf` and `python_multipart` (Answer 4).
+  - Implemented streaming Step 3 (`parse_multipart_upload`): validates single non-negative integer `Content-Length` (or `413` on oversized / int-overflow digit string), checks `multipart/form-data` with valid boundary, counts whole-body bytes before feeding each chunk to `python_multipart.multipart.MultipartParser` strictly in memory (no `UploadFile` or temporary file), rejects extra/missing/duplicate parts or headers, stops reading immediately on disallowed parts or size overflow, requires `finalize()` plus `on_part_end` and `on_end`, parses `Content-Disposition` with valid RFC 5987 `filename*` winning over UTF-8/Latin-1 `filename`, and sanitizes titles (`sanitize_title`, fallback `document.pdf`; Answers 2, 3, 12).
+  - Implemented contained PDF reading (`PDF_LOCK`, `PDF_READER`, `read_pdf`, `read_pdf_contained`, `validate_pdf_bytes`): non-blocking `PDF_LOCK` returning `429 busy` + `Retry-After: ceil(SBX_PARSE_TIMEOUT_SECONDS)`; `multiprocessing.get_context("spawn")` child passing only bytes and numeric limits, silencing `pypdf` logs, checking encrypted/corrupt (`not_pdf`), `len(reader.pages)` (`too_many_pages`), page budget (`page_budget`), and page-by-page `page.extract_text() or ""` (`page_too_long`) in `R-SBX-03` order; parent closes its write pipe copy after `start()` so a dead child gives `not_pdf` immediately, kills and joins on timeout (`parse_timeout`), and checks `no_text` and `text_budget` before releasing `PDF_LOCK` (Answers 8, 9).
+  - Implemented `app`-role DB and storage helpers (`create_sandbox` with `PUBLIC_KEY_RANDOM_BYTES = 16` from `secrets.token_urlsafe`, `get_sandbox_status` ordered by `created_at, id` with `COALESCE` totals, `load_sandbox_budget`, and transactional `store_sandbox_document` doing Step 9 `SELECT ... FOR UPDATE` + budget re-checks, Step 10 atomic `usage_counter` `bigint` reservation with upfront guard, and Step 11 confinement-checked `"xb"` exclusive file write closed before `INSERT INTO document` and `commit()`, with partial-write and insert/commit cleanup and `503 storage_unavailable` on `OSError`/`ValueError`; Answers 6, 10, 11).
+- `apps/api/app/main.py`:
+  - Added `POST /v1/sandboxes` (`def`, strict `accept_notice: Literal[True]` rejecting non-`True` values, optional `locale: "en" | "pt" = "en"`, `ForeignKeyViolation` -> `401`), `GET /v1/sandboxes/{key}` (`def`, `404` on NUL / unknown / expired / showcase / other visitor), and `POST /v1/sandboxes/{key}/documents` (`async def`, two short `app`-role transactions via `anyio.to_thread.run_sync(..., abandon_on_cancel=False)`, non-blocking streaming and child wait, one refusal log line per authorized refusal inside `tenant_scope` at `INFO` for steps 2–10 and `ERROR` with exception type only for `storage_unavailable`, never logging visitor filenames, file content, paths, `401` or `404`; Answers 5, 7, 10, 11).
+- New implementer tests (leaving `tests/test_sandbox_db.py` and `tests/sandbox_readers.py` untouched):
+  - `apps/api/tests/sandbox_extra_readers.py`: lightweight spawnable child readers (`crashing_reader`, `raising_reader`, `bad_return_reader`, `lingering_reader`).
+  - `apps/api/tests/test_sandbox_extra_unit.py`: 111 unit tests covering all 9 `Settings` fields/validators, `.env.example`, `docker-compose.yml`, `app/sandbox.py` AST import hygiene, title sanitization & RFC 5987 / Latin-1 / Windows path parsing, streaming multipart and `Content-Length` edge cases, and contained child reader edge cases (encrypted with password and empty password, corrupt, 0-page, `page_too_long` on page 2 beating `text_budget`, immediate `os._exit` EOF).
+  - `apps/api/tests/test_sandbox_extra_db.py`: 15 DB integration tests against real test Postgres (`db` fixture, fakes only) covering `locale="pt"`/custom TTL/strict body/expired token/`ForeignKeyViolation`, empty status & same-timestamp tie-break ordering, NUL in `{key}` identical `404`, superuser RLS-bypass isolation (`db.admin`), barrier-synchronized Step 9 `FOR UPDATE` concurrency (`too_many_files`, `page_budget`, `text_budget`) and Step 10 cross-trial global cap concurrency, non-blocking event loop (`/health` + immediate `429 busy` during active parse), mid-parse trial expiry `404` at Step 9, partial-write `OSError` and commit-failure cleanup/rollback, refusal log JSON/`tenant_id`/no-filename assertions, and end-to-end title storage.
 
 **Verification output.**
+- `Set-Location apps/api; uv sync --locked` (exit 0):
+  ```
+  Resolved 38 packages in 0.66ms
+  Checked 35 packages in 4ms
+  ```
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  97 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_sandbox_db.py` (exit 0):
+  ```
+  tests\test_sandbox_db.py .....................                           [100%]
+  ======================= 21 passed, 1 warning in 19.72s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_sandbox_extra_unit.py tests/test_sandbox_extra_db.py` (exit 0):
+  ```
+  tests\test_sandbox_extra_unit.py ....................................... [ 30%]
+  ........................................................................ [ 88%]
+  tests\test_sandbox_extra_db.py ...............                           [100%]
+  ======================= 126 passed, 1 warning in 12.41s =======================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_sandbox_db.py .....................                           [ 63%]
+  tests\test_sandbox_extra_db.py ...............                           [ 64%]
+  tests\test_sandbox_extra_unit.py ....................................... [ 67%]
+  ........................................................................ [ 72%]
+  ...
+  tests\test_worker_config.py ..............                               [ 99%]
+  tests\test_worker_config_extra_unit.py ...........                       [100%]
+  =========== 1337 passed, 3 skipped, 1 warning in 138.78s (0:02:18) ============
+  ```
+- `git diff -- apps/api/tests/test_sandbox_db.py apps/api/tests/sandbox_readers.py` (exit 0, empty output) and `git diff --stat main...HEAD -- apps/api/tests/test_sandbox_db.py apps/api/tests/sandbox_readers.py` (exit 0):
+  ```
+   apps/api/tests/sandbox_readers.py |  19 ++
+   apps/api/tests/test_sandbox_db.py | 668 ++++++++++++++++++++++++++++++++++++++
+   2 files changed, 687 insertions(+)
+  ```
 
 **Deviations from the spec.**
+None.
 
 **Notes.**
+- All frozen files (`app/answer.py`, `app/search.py`, `app/pipeline.py`, `app/verify.py`, `app/eval.py`, migrations, `RETRIEVAL_*`, `eval/`), acceptance tests (`tests/test_sandbox_db.py`, `tests/sandbox_readers.py`), `docker-compose.prod.yml`, `docs/spec/*`, `docs/decisions.md`, and `docs/PLAN.md` are untouched.
+- Zero real or paid provider calls were made (US$ 0 spend); the 3 skipped tests in the full run are the opt-in live tests in `tests/test_answer_live.py`.
+- `uv add python-multipart` needed to run outside the Windows terminal sandbox because `uv` failed with `os error 5` (Access Denied) creating its atomic temp file in `apps/api/`; all subsequent `uv sync --locked`, `ruff`, and `pytest` runs executed inside the sandbox.
+- Changes remain unstaged on `feat/T-033-sandbox-api` for the orchestrator.
 
 ## Review (reviewer)
 

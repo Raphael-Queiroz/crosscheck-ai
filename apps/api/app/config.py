@@ -6,6 +6,9 @@ from typing import Self
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
+# Maximum value of Postgres `int` (int4), the column type of `usage_counter.count`.
+POSTGRES_INT_MAX = 2_147_483_647
+
 
 class IndexingSettings(BaseSettings):
     """Chunking and file-storage settings shared by the API and seed (D-027)."""
@@ -50,6 +53,17 @@ class Settings(IndexingSettings):
         default=0.60, ge=-1.0, le=1.0, allow_inf_nan=False
     )
     question_max_chars: int = 500
+    sbx_max_files: int = 5
+    sbx_max_file_mb: int = 10
+    sbx_max_pages_per_file: int = 40
+    sbx_max_pages_total: int = 100
+    sbx_max_chars_per_page: int = 6000
+    sbx_max_chars_total: int = 300000
+    sbx_ttl_hours: int = 24
+    sbx_parse_timeout_seconds: float = Field(
+        default=20, gt=0, le=threading.TIMEOUT_MAX, allow_inf_nan=False
+    )
+    global_upload_chars_per_day: int = Field(default=5_000_000, gt=0, le=POSTGRES_INT_MAX)
 
     @field_validator("retrieval_min_similarity", mode="before")
     @classmethod
@@ -66,6 +80,24 @@ class Settings(IndexingSettings):
         # -1 turns the evidence check off (D-033).
         return None if value == -1.0 else value
 
+    @field_validator(
+        "sbx_max_files",
+        "sbx_max_file_mb",
+        "sbx_max_pages_per_file",
+        "sbx_max_pages_total",
+        "sbx_max_chars_per_page",
+        "sbx_max_chars_total",
+        "sbx_ttl_hours",
+        "sbx_parse_timeout_seconds",
+        "global_upload_chars_per_day",
+        mode="before",
+    )
+    @classmethod
+    def reject_bool_sandbox_limits(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be a number")
+        return value
+
     @field_validator("session_secret", "turnstile_secret")
     @classmethod
     def not_blank(cls, value: str) -> str:
@@ -80,6 +112,13 @@ class Settings(IndexingSettings):
         "retrieval_candidates",
         "retrieval_rrf_k",
         "question_max_chars",
+        "sbx_max_files",
+        "sbx_max_file_mb",
+        "sbx_max_pages_per_file",
+        "sbx_max_pages_total",
+        "sbx_max_chars_per_page",
+        "sbx_max_chars_total",
+        "sbx_ttl_hours",
     )
     @classmethod
     def positive(cls, value: int) -> int:

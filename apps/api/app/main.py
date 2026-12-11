@@ -9,12 +9,14 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Annotated, Literal, TypeVar
 
+import anyio
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app import sandbox
 from app.config import Settings, get_settings, get_worker_settings
 from app.db import CONNECT_TIMEOUT_SECONDS, ping
 from app.files import RedactFileTokens, read_file_token, signed_url, tenant_file
@@ -170,6 +172,62 @@ class MessageResponse(BaseModel):
     sources: list[MessageSource]
     related: list[RelatedSource]
     usage: MessageUsage
+
+
+class CreateSandboxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    accept_notice: Literal[True]
+    locale: Literal["en", "pt"] = "en"
+
+    @field_validator("accept_notice", mode="before")
+    @classmethod
+    def require_literal_true(cls, value: object) -> object:
+        # In Python `1 == True`; accept only the JSON boolean `true` (R-SBX-01).
+        if value is not True:
+            raise ValueError("accept_notice must be true")
+        return value
+
+
+class CreateSandboxResponse(BaseModel):
+    key: str
+    expires_at: str
+
+
+class SandboxFileResponse(BaseModel):
+    id: str
+    title: str
+    status: Literal["pending", "processing", "ready", "failed"]
+    failure_reason: str | None
+    page_count: int | None
+    char_count: int | None
+    created_at: str
+
+
+class SandboxBudgetBucket(BaseModel):
+    used: int
+    max: int
+
+
+class SandboxBudgetResponse(BaseModel):
+    files: SandboxBudgetBucket
+    pages: SandboxBudgetBucket
+    chars: SandboxBudgetBucket
+
+
+class SandboxStatusResponse(BaseModel):
+    key: str
+    expires_at: str
+    files: list[SandboxFileResponse]
+    budget: SandboxBudgetResponse
+
+
+class SandboxDocumentResponse(BaseModel):
+    id: str
+    title: str
+    status: Literal["pending"]
+    page_count: int
+    char_count: int
 
 
 @app.post("/v1/visitors", status_code=201)
@@ -476,4 +534,201 @@ def document_file(document_id: uuid.UUID, settings: SettingsDep, t: str = "") ->
         content_disposition_type="inline",
         filename=f"{document_id}.pdf",
         headers=FILE_HEADERS,
+    )
+
+
+def _log_and_reply_sandbox_refusal(
+    tenant_id: uuid.UUID, refusal: sandbox.SandboxRefusal
+) -> JSONResponse:
+    if refusal.status_code >= 500:
+        logger.error(
+            "sandbox upload refused reason=%s tenant_id=%s detail=%s",
+            refusal.reason,
+            tenant_id,
+            refusal.log_detail or "os_error",
+        )
+    else:
+        logger.info(
+            "sandbox upload refused reason=%s tenant_id=%s",
+            refusal.reason,
+            tenant_id,
+        )
+    headers = {"Retry-After": str(refusal.retry_after)} if refusal.retry_after is not None else None
+    return JSONResponse(
+        status_code=refusal.status_code,
+        content={"reason": refusal.reason},
+        headers=headers,
+    )
+
+
+@app.post("/v1/sandboxes", status_code=201)
+def create_sandbox(
+    body: CreateSandboxRequest,
+    visitor_id: VisitorDep,
+    settings: SettingsDep,
+) -> CreateSandboxResponse:
+    """Create a temporary sandbox tenant after the visitor accepts the notice (R-SBX-01)."""
+    tenant_id = uuid.uuid4()
+    with tenant_scope(tenant_id):
+        try:
+            with psycopg.connect(
+                settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+            ) as connection:
+                set_tenant(connection, tenant_id)
+                created = sandbox.create_sandbox(
+                    connection,
+                    tenant_id=tenant_id,
+                    visitor_id=visitor_id,
+                    locale=body.locale,
+                    ttl_hours=settings.sbx_ttl_hours,
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            raise _unauthorized() from None
+    return CreateSandboxResponse(key=created.key, expires_at=created.expires_at)
+
+
+@app.get("/v1/sandboxes/{key}")
+def sandbox_status(
+    key: str,
+    visitor_id: VisitorDep,
+    settings: SettingsDep,
+) -> SandboxStatusResponse:
+    """Return a trial's files and remaining budgets to its owning visitor (D-037 point 8)."""
+    if "\x00" in key:
+        raise HTTPException(status_code=404)
+    with psycopg.connect(
+        settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+    ) as connection:
+        tenant_id = connection.execute("SELECT resolve_tenant(%s)", (key,)).fetchone()[0]
+        if tenant_id is None:
+            raise HTTPException(status_code=404)
+        set_tenant(connection, tenant_id)
+        try:
+            status = sandbox.get_sandbox_status(
+                connection,
+                tenant_id=tenant_id,
+                visitor_id=visitor_id,
+                key=key,
+                max_files=settings.sbx_max_files,
+                max_pages_total=settings.sbx_max_pages_total,
+                max_chars_total=settings.sbx_max_chars_total,
+            )
+        except sandbox.SandboxNotFoundError:
+            raise HTTPException(status_code=404) from None
+    return SandboxStatusResponse(
+        key=status.key,
+        expires_at=status.expires_at,
+        files=[
+            SandboxFileResponse(
+                id=item.id,
+                title=item.title,
+                status=item.status,
+                failure_reason=item.failure_reason,
+                page_count=item.page_count,
+                char_count=item.char_count,
+                created_at=item.created_at,
+            )
+            for item in status.files
+        ],
+        budget=SandboxBudgetResponse(
+            files=SandboxBudgetBucket(**status.budget["files"]),
+            pages=SandboxBudgetBucket(**status.budget["pages"]),
+            chars=SandboxBudgetBucket(**status.budget["chars"]),
+        ),
+    )
+
+
+@app.post("/v1/sandboxes/{key}/documents", status_code=201)
+async def upload_sandbox_document(
+    key: str,
+    request: Request,
+    visitor_id: VisitorDep,
+    settings: SettingsDep,
+) -> SandboxDocumentResponse:
+    """Validate and store one trial PDF in R-SBX-03 order without touching disk before step 11."""
+    if "\x00" in key:
+        raise HTTPException(status_code=404)
+
+    def _resolve_and_snapshot() -> tuple[uuid.UUID, sandbox.TrialBudget]:
+        with psycopg.connect(
+            settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as connection:
+            tenant_id = connection.execute("SELECT resolve_tenant(%s)", (key,)).fetchone()[0]
+            if tenant_id is None:
+                raise sandbox.SandboxNotFoundError
+            set_tenant(connection, tenant_id)
+            budget = sandbox.load_sandbox_budget(
+                connection, tenant_id=tenant_id, visitor_id=visitor_id
+            )
+            return tenant_id, budget
+
+    try:
+        tenant_id, budget = await anyio.to_thread.run_sync(
+            _resolve_and_snapshot, abandon_on_cancel=False
+        )
+    except sandbox.SandboxNotFoundError:
+        raise HTTPException(status_code=404) from None
+
+    with tenant_scope(tenant_id):
+        try:
+            if budget.files_used >= settings.sbx_max_files:
+                raise sandbox.SandboxRefusal(422, "too_many_files")
+
+            upload = await sandbox.parse_multipart_upload(
+                content_length_headers=request.headers.getlist("content-length"),
+                content_type=request.headers.get("content-type"),
+                stream=request.stream(),
+                max_bytes=settings.sbx_max_file_mb * sandbox.BYTES_PER_MIB,
+            )
+
+            if not upload.data.startswith(sandbox.PDF_MAGIC):
+                raise sandbox.SandboxRefusal(422, "not_pdf")
+
+            def _validate_pdf() -> sandbox.PdfStats:
+                return sandbox.validate_pdf_bytes(
+                    upload.data,
+                    pages_used=budget.pages_used,
+                    chars_used=budget.chars_used,
+                    max_pages_per_file=settings.sbx_max_pages_per_file,
+                    max_pages_total=settings.sbx_max_pages_total,
+                    max_chars_per_page=settings.sbx_max_chars_per_page,
+                    max_chars_total=settings.sbx_max_chars_total,
+                    parse_timeout_seconds=settings.sbx_parse_timeout_seconds,
+                )
+
+            stats = await anyio.to_thread.run_sync(_validate_pdf, abandon_on_cancel=False)
+            title = sandbox.sanitize_title(upload.filename)
+
+            def _commit_upload() -> sandbox.StoredDocument:
+                with psycopg.connect(
+                    settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+                ) as connection:
+                    set_tenant(connection, tenant_id)
+                    return sandbox.store_sandbox_document(
+                        connection,
+                        tenant_id=tenant_id,
+                        visitor_id=visitor_id,
+                        data_dir=settings.data_dir,
+                        data=upload.data,
+                        title=title,
+                        page_count=stats.page_count,
+                        char_count=stats.char_count,
+                        max_files=settings.sbx_max_files,
+                        max_pages_total=settings.sbx_max_pages_total,
+                        max_chars_total=settings.sbx_max_chars_total,
+                        global_upload_chars_per_day=settings.global_upload_chars_per_day,
+                    )
+
+            stored = await anyio.to_thread.run_sync(_commit_upload, abandon_on_cancel=False)
+        except sandbox.SandboxNotFoundError:
+            raise HTTPException(status_code=404) from None
+        except sandbox.SandboxRefusal as refusal:
+            return _log_and_reply_sandbox_refusal(tenant_id, refusal)
+
+    return SandboxDocumentResponse(
+        id=stored.id,
+        title=stored.title,
+        status="pending",
+        page_count=stored.page_count,
+        char_count=stored.char_count,
     )
