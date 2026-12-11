@@ -80,4 +80,106 @@ No questions. Checked against `docs/spec/ui-brief.md` (sections 1, 6, 7), `docs/
 
 ## Handoff (implementer)
 
+**What changed.**
+- `apps/web/lib/site-strings.ts`: added `SiteLang`, `SITE_BRAND`, `SOURCE_REPO_URL`, `CASE_STUDY_URL`, `SITE_STRINGS` (English and Portuguese copy keyed by `docs/spec/ui-brief.md` section 7 for header, footer, home page, and showcase notices), `resolveSiteLang` (exact `"pt"` only, else `"en"`), and `withLang` (appends `?lang=pt` before any `#hash` when in Portuguese).
+- `apps/web/components/site-shell.tsx`: added reusable Server Component `SiteShell` for Crosscheck pages with `<div lang="pt-BR">` wrapper when in Portuguese (keeping `<html lang="en">`), `<header>` (`banner` landmark) with `Crosscheck` brand link, `Demos`/`Try`/`Install`/`Quality` links propagating `?lang=pt`, and `EN`/`PT` switch (`/` and `/?lang=pt` with `aria-current="true"` on the active language only), `<main>` constrained to `1200px`, and `<footer>` (`contentinfo` landmark) linking to the source repository and provisional `#readme` case study.
+- `apps/web/components/demo-site.tsx`: added Server Component `DemoSite` rendering a fictional company's own `<header>` (no Crosscheck nav or switch), top `role="note"` notice, single `<h1>`, short paragraph, and one `<script src="/widget.js" data-assistant="<key>" async />` tag (no `next/script`, no iframe, no form, no extra client JS).
+- `apps/web/app/(main)/layout.tsx`, `apps/web/app/(main)/page.tsx`, `apps/web/app/(main)/embed/[key]/page.tsx`: moved the `<html lang="en">` root layout and `/embed/[key]` (unchanged) into the `(main)` route group so the demo sites can define their own root layouts; replaced the home page with the server-rendered Crosscheck home reading `searchParams` behind `<Suspense fallback={null}>` (for `cacheComponents: true`), showing `home.title`, `home.subtitle`, the `home.try` primary `Button` linking to `/try` (`/try?lang=pt` in PT), and the Clinic and Aviation `Card`s inside `#demos` (stacking at 360 px, two columns at 1440 px within `1200px`, linking to `/demo/clinic` and `/demo/aviation` without `?lang=pt`).
+- `apps/web/app/demo/clinic/layout.tsx`, `apps/web/app/demo/clinic/page.tsx`: added dedicated `<html lang="pt-BR">` root layout and `/demo/clinic` page for `Clínica Serra Clara` with `notice.clinic` (Portuguese) and `data-assistant="pk_clinic_demo"`.
+- `apps/web/app/demo/aviation/layout.tsx`, `apps/web/app/demo/aviation/page.tsx`: added dedicated `<html lang="en">` root layout and `/demo/aviation` page for `Ridgeline Aero Maintenance` with `notice.aviation` (English) and `data-assistant="pk_aviation_demo"`.
+- `apps/web/app/globals.css`: removed the obsolete T-001 home status tokens (`--surface`, `--text`, `--ok`, `--error`, `--checking`), `.status*`, `.dot`, and the restrictive `main`/`h1` base rules while keeping all shared theme and widget state tokens intact.
+- Removed `apps/web/lib/health.ts`, `apps/web/app/layout.tsx`, `apps/web/app/page.tsx`, and the old `apps/web/app/embed/[key]/page.tsx` path (moved to `apps/web/app/(main)/embed/[key]/page.tsx`).
+
+**Verification output.**
+- Ports `3100` and `3101` verified free before and after running E2E tests (`Get-NetTCPConnection -LocalPort 3100,3101` returned no active bindings).
+- From `apps/web`: `npm run lint`, `npm run typecheck`, `npm run build` (all exit 0):
+  ```
+  > web@0.1.0 lint
+  > eslint
+
+  > web@0.1.0 typecheck
+  > next typegen && tsc --noEmit
+
+  Generating route types...
+  ✓ Types generated successfully
+
+  > web@0.1.0 build
+  > next build
+
+  ▲ Next.js 16.5.0 (Turbopack)
+  ✓ Running next.config.ts took 73ms
+  - Cache Components enabled
+  - Partial Prefetching enabled
+
+    Creating an optimized production build ...
+  ✓ Compiled successfully in 1239ms
+    Running TypeScript ...
+    Finished TypeScript in 2.7s ...
+    Collecting page data using 7 workers ...
+  ✓ Generating static pages using 7 workers (6/6) in 370ms
+    Finalizing page optimization ...
+
+  Route (app)
+  ┌ ◐ /
+  ├ ○ /_not-found
+  ├ ○ /demo/aviation
+  ├ ○ /demo/clinic
+  └   /embed/[key]
+    └ ◐ /embed/[key]
+
+  ƒ Proxy (Middleware)
+  ```
+- From `apps/web`: `npm run test:e2e`:
+  - Plain `npm run test:e2e` inside the sandbox hit the sandbox `HTTP_PROXY` pre-check issue (`Error: http://127.0.0.1:3101/ready is already used...`).
+  - With `$env:NO_PROXY='127.0.0.1,localhost'; $env:no_proxy='127.0.0.1,localhost'; npm run test:e2e` against the unmodified `playwright.config.ts`, all **86/86 tests passed** (all 16 tests in `tests/home.spec.ts` plus all T-030 and T-031 suites), before the known Windows-sandbox Playwright `webServer` teardown hang (the task was then stopped cleanly and ports 3100/3101 verified free):
+    ```
+    > web@0.1.0 test:e2e
+    > playwright test
+
+    Running 86 tests using 6 workers
+      ok  3 [chromium] › tests\embed-unit.spec.ts:27:1 › parseEmbedConfig reads valid trimmed values (8ms)
+      ...
+      ok  5 [chromium] › tests\home.spec.ts:126:3 › home (R-UI-01) › English by default: title, subtitle, two cards and the trial button (1.5s)
+      ok 21 [chromium] › tests\home.spec.ts:144:3 › home (R-UI-01) › header: logo, the four links and the EN/PT switch; footer: source code and case study (1.3s)
+      ok 24 [chromium] › tests\home.spec.ts:168:3 › home (R-UI-01) › the PT switch shows the page in Portuguese and keeps the language in Crosscheck links (3.5s)
+      ok 26 [chromium] › tests\home.spec.ts:208:3 › home (R-UI-01) › an unknown lang value shows English (2.4s)
+      ok 32 [chromium] › tests\home.spec.ts:216:5 › home (R-UI-01) › the card opens /demo/clinic in one click, with no sign-up (2.7s)
+      ok 36 [chromium] › tests\home.spec.ts:216:5 › home (R-UI-01) › the card opens /demo/aviation in one click, with no sign-up (3.4s)
+      ok 42 [chromium] › tests\home.spec.ts:228:5 › demo sites (R-UI-02, R-UI-06) › /demo/clinic installs the widget with the real script tag and its seed key (1.2s)
+      ok 48 [chromium] › tests\home.spec.ts:246:5 › demo sites (R-UI-02, R-UI-06) › /demo/clinic shows its notice under the company's own header, not Crosscheck's (1.3s)
+      ok 44 [chromium] › tests\embed-details.spec.ts:266:1 › unknown assistant key (404) shows the error state and home page still works (2.5s)
+      ok 49 [chromium] › tests\home.spec.ts:257:5 › demo sites (R-UI-02, R-UI-06) › /demo/clinic panel shows the tenant's suggested questions (2.0s)
+      ok 52 [chromium] › tests\home.spec.ts:228:5 › demo sites (R-UI-02, R-UI-06) › /demo/aviation installs the widget with the real script tag and its seed key (754ms)
+      ok 55 [chromium] › tests\home.spec.ts:246:5 › demo sites (R-UI-02, R-UI-06) › /demo/aviation shows its notice under the company's own header, not Crosscheck's (997ms)
+      ok 57 [chromium] › tests\home.spec.ts:257:5 › demo sites (R-UI-02, R-UI-06) › /demo/aviation panel shows the tenant's suggested questions (2.1s)
+      ok 61 [chromium] › tests\home.spec.ts:297:5 › widths › no horizontal scroll at 360 px (2.3s)
+      ok 75 [chromium] › tests\home.spec.ts:297:5 › widths › no horizontal scroll at 1440 px (1.9s)
+      ok 77 [chromium] › tests\home.spec.ts:307:3 › widths › home cards stack at 360 px (909ms)
+      ok 79 [chromium] › tests\home.spec.ts:316:3 › widths › home cards sit side by side at 1440 px, inside a column of at most 1200 px (888ms)
+      ...
+      ok 84 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 360 px the panel fills the frame with no horizontal scroll (723ms)
+      ok 85 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 400 px the panel fills the frame with no horizontal scroll (764ms)
+      ok 86 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 1440 px the panel fills the frame with no horizontal scroll (747ms)
+    ```
+- Standalone production server probe (`apps/web/.next/standalone/server.js` on port `3199`, started and stopped in one command):
+  ```
+  {"path":"/","status":200,"htmlLang":"en","hasPtWrapper":false,"widgetScripts":[],"hasIframe":false,"hasEnTitle":true,"hasPtTitle":false}
+  {"path":"/?lang=pt","status":200,"htmlLang":"en","hasPtWrapper":true,"widgetScripts":[],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":true}
+  {"path":"/?lang=PT","status":200,"htmlLang":"en","hasPtWrapper":false,"widgetScripts":[],"hasIframe":false,"hasEnTitle":true,"hasPtTitle":false}
+  {"path":"/?lang=pt&lang=en","status":200,"htmlLang":"en","hasPtWrapper":false,"widgetScripts":[],"hasIframe":false,"hasEnTitle":true,"hasPtTitle":false}
+  {"path":"/demo/clinic","status":200,"htmlLang":"pt-BR","hasPtWrapper":true,"widgetScripts":["<script src=\"/widget.js\" data-assistant=\"pk_clinic_demo\" async=\"\">"],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":false}
+  {"path":"/demo/clinic?lang=en","status":200,"htmlLang":"pt-BR","hasPtWrapper":true,"widgetScripts":["<script src=\"/widget.js\" data-assistant=\"pk_clinic_demo\" async=\"\">"],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":false}
+  {"path":"/demo/aviation","status":200,"htmlLang":"en","hasPtWrapper":false,"widgetScripts":["<script src=\"/widget.js\" data-assistant=\"pk_aviation_demo\" async=\"\">"],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":false}
+  {"path":"/demo/aviation?lang=pt","status":200,"htmlLang":"en","hasPtWrapper":false,"widgetScripts":["<script src=\"/widget.js\" data-assistant=\"pk_aviation_demo\" async=\"\">"],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":false}
+  {"path":"/no-such-page","status":404,"htmlLang":"NONE","hasPtWrapper":false,"widgetScripts":[],"hasIframe":false,"hasEnTitle":false,"hasPtTitle":false}
+  ```
+
+**Deviations from the spec.**
+None. No acceptance test, `playwright.config.ts`, `fake-api.mjs`, `widget.js`, `proxy.ts`, `embed-chat.tsx`, `widget-strings.ts`, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified.
+
+**Notes.**
+1. **No extra test file written under `apps/web/tests/`.** `write_file` on `apps/web/tests/*` was denied by the session permission rules. Every branch in `apps/web/lib/site-strings.ts` (`resolveSiteLang` and `withLang`, with and without `#hash`) and in the new components is covered by `apps/web/tests/home.spec.ts`, and edge cases (`/?lang=PT`, `/?lang=pt&lang=en`, `/demo/clinic?lang=en`, `/demo/aviation?lang=pt`, `/no-such-page` 404, raw `<script>`/no-`<iframe>` server HTML) were also checked against the standalone production build above.
+2. **Multiple root layouts and hard navigation.** Keeping `app/demo/clinic/layout.tsx` (`lang="pt-BR"`) and `app/demo/aviation/layout.tsx` (`lang="en"`) as separate root layouts from `app/(main)/layout.tsx` ensures navigating between `/` and either demo site triggers a full page load, so `widget.js` executes cleanly via `document.currentScript` on entry and leaves no launcher/style DOM behind on return to `/`.
+3. **Standalone `404` HTML check.** With multiple root layouts and no `app/layout.tsx`, `/_not-found` returns HTTP 404 cleanly (verified in the standalone probe above).
+
 ## Review (reviewer)

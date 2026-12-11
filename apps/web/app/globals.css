@@ -32,13 +32,6 @@
   --state-error: #b91c1c;
   --state-error-bg: #fef2f2;
   --state-error-border: #f87171;
-
-  /* Home status card tokens. */
-  --surface: #ffffff;
-  --text: #16191d;
-  --ok: #1a7f37;
-  --error: #c62828;
-  --checking: #8a929c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -68,12 +61,6 @@
     --state-error: #f87171;
     --state-error-bg: #2b1618;
     --state-error-border: #7f2d32;
-
-    --surface: #181c22;
-    --text: #eef0f3;
-    --ok: #4cc26b;
-    --error: #f0736c;
-    --checking: #7c8590;
   }
 }
 
@@ -117,56 +104,4 @@
     font-family: var(--font-sans);
     line-height: 1.5;
   }
-
-  main {
-    max-width: 32rem;
-    margin: 0 auto;
-    padding: 3rem 1rem;
-  }
-
-  h1 {
-    margin: 0 0 1.5rem;
-    font-size: 1.5rem;
-  }
-}
-
-.status {
-  padding: 1.25rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-}
-
-.status h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin: 0;
-  font-size: 1.125rem;
-}
-
-.status p {
-  margin: 0.5rem 0 0;
-}
-
-.status .checked {
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-}
-
-.dot {
-  flex: none;
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: 50%;
-  background: var(--checking);
-}
-
-.status[data-state="ok"] .dot {
-  background: var(--ok);
-}
-
-.status[data-state="database-unavailable"] .dot,
-.status[data-state="unreachable"] .dot {
-  background: var(--error);
 }
