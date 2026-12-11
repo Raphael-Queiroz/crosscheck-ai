@@ -29,7 +29,7 @@ ENV NODE_ENV=production \
 
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
-# When the app gains a public/ folder, copy it here as well.
+COPY --from=builder --chown=node:node /app/public ./public
 
 USER node
 

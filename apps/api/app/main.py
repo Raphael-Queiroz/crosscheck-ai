@@ -82,6 +82,10 @@ class AssistantConfig(BaseModel):
     notices: list[str]
 
 
+class AllowedOriginsResponse(BaseModel):
+    allowed_origins: list[str]
+
+
 class MessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -231,6 +235,26 @@ def assistant_config(tenant: TenantConnection) -> AssistantConfig:
             suggested_questions=modules.get("suggested_questions") or [],
             notices=modules.get("notices") or [],
         )
+
+
+@app.get("/v1/assistants/{key}/allowed-origins")
+def assistant_allowed_origins(key: str, settings: SettingsDep) -> AllowedOriginsResponse:
+    """Public allowed_origins list for the embed page's frame-ancestors header (D-035)."""
+    with psycopg.connect(
+        settings.database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+    ) as connection:
+        tenant_id = connection.execute("SELECT resolve_tenant(%s)", (key,)).fetchone()[0]
+        if tenant_id is None:
+            raise HTTPException(status_code=404)
+        with tenant_scope(tenant_id):
+            set_tenant(connection, tenant_id)
+            row = connection.execute(
+                "SELECT allowed_origins FROM tenant WHERE id = %s",
+                (tenant_id,),
+            ).fetchone()
+            if row is None:  # deleted between resolve_tenant and this read
+                raise HTTPException(status_code=404)
+            return AllowedOriginsResponse(allowed_origins=list(row[0]))
 
 
 @app.post("/v1/assistants/{key}/messages")

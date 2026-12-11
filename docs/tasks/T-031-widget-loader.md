@@ -1,6 +1,6 @@
 # T-031 — `widget.js` loader and allowed origins
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -99,13 +99,113 @@ No other questions or contradictions between the spec, `docs/decisions.md` (D-00
 
 ## Handoff (implementer)
 
-**What changed.** Files and a line on each.
+**What changed.**
+- `apps/api/app/main.py`: added `AllowedOriginsResponse` and `GET /v1/assistants/{key}/allowed-origins` using `settings.database_url` (`app` role, no `VisitorDep`), resolving `key` via `resolve_tenant`, binding `tenant_scope(tenant_id)` and `set_tenant(connection, tenant_id)`, and reading `allowed_origins` with `WHERE id = %s` (`404` if unresolved or deleted between reads).
+- `apps/api/tests/test_allowed_origins_extra_db.py`: added Postgres-backed implementer tests (real `db` fixture) covering deletion between `resolve_tenant` and the read (`404`), `tenant_scope` binding + stored order + ignoring `Authorization`, and an active sandbox tenant (`expires_at` in the future) returning the column default `[]`.
+- `apps/web/lib/api-url.ts`: added `apiUrl(base, pathAndSearch)` preserving any path prefix on `base` (with or without a trailing slash), keeping encoded segments intact, preventing host escape from protocol-relative paths, and throwing on invalid or non-HTTP(S) `base`.
+- `apps/web/lib/frame-ancestors.ts`: added `parseAllowedOriginsPayload`, `buildFrameAncestors` (handles `*`, validates `http(s)://[A-Za-z0-9.-]+(:[0-9]{1,5})?`, keeps stored order, counts dropped invalid entries), and `FRAME_ANCESTORS_NONE`.
+- `apps/web/proxy.ts`: extended `config.matcher` to `["/v1/:path*", "/embed/:key"]`, switched the `/v1` rewrite to `apiUrl`, and added `/embed/<key>` handling that calls `GET <API_URL>/v1/assistants/<encodeURIComponent(key)>/allowed-origins` with no `Authorization` header and `cache: "no-store"`, setting `Content-Security-Policy: frame-ancestors ...` on `200`, `404` + `'none'` on API `404`, and `502` + `'none'` + `console.error` (key only, never the response body) on missing/invalid `API_URL`, network error, other statuses, non-JSON, or invalid payload shape, plus one `console.warn` with key and dropped count when entries are dropped.
+- `apps/web/public/widget.js`: added dependency-free IIFE loader reading `document.currentScript` (`data-assistant` missing/blank logs an error containing `data-assistant` and adds nothing), appending a single `<button type="button">` launcher (`Pergunte` when `<html lang>` starts with `pt` case-insensitively, else `Ask us`; waits for `DOMContentLoaded` if `document.body` is not ready), creating one persistent iframe on first open (`<widgetOrigin>/embed/<encodeURIComponent(key)>`, `title` = launcher label, 400 × 640 px at `>= 480 px` above the launcher 16 px from right, full screen below `480 px`, `position: fixed`, `z-index: 2147483647`, no border, `crosscheck-`-prefixed styles only), accepting `crosscheck:close` only from `iframe.contentWindow` and `widgetOrigin`, returning focus to the launcher on close, leaving no host globals/cookies/storage, and making no network request of its own.
+- `apps/web/Dockerfile`: replaced the placeholder comment on line 32 with `COPY --from=builder --chown=node:node /app/public ./public` (only change in the Dockerfile).
+- `apps/web/tests/widget-details.spec.ts`: added implementer unit tests for `apiUrl`, `parseAllowedOriginsPayload`, `buildFrameAncestors`, and direct `proxy()` branch coverage (missing/invalid `API_URL`, network error, non-JSON secret body never logged, dropped-entry warning, malformed percent-encoding `404`, `/v1` prefix rewrite), plus browser tests against an ephemeral `127.0.0.1` second-origin host server for blank `data-assistant`, `<head>` script waiting for `DOMContentLoaded`, `lang="PT"`, Esc close returning focus, fixed/z-index/stacking/border styles, and zero host globals/storage/pre-open requests.
 
-**Verification output.** The tail of the real output of each command.
+**Verification output.**
+- From `apps/api`: `uv run ruff check .` and `uv run ruff format --check .` (exit 0):
+  ```
+  All checks passed!
+  83 files already formatted
+  ```
+- From `apps/api`: `uv run --env-file ../../.env.test pytest tests/test_allowed_origins_db.py tests/test_allowed_origins_extra_db.py` (8 passed, 1 failed — acceptance test fixture bug, see Notes):
+  ```
+  tests\test_allowed_origins_db.py ..F...                                  [ 66%]
+  tests\test_allowed_origins_extra_db.py ...                               [100%]
+  ...
+  tests\test_allowed_origins_db.py:95: in test_column_default_gives_an_empty_list -> key = make_tenant(None)
+  tests\test_allowed_origins_db.py:45: in make -> INSERT INTO tenant (..., kind, ..., expires_at) VALUES (..., 'sandbox', ..., None)
+  E   psycopg.errors.CheckViolation: new row for relation "tenant" violates check constraint "tenant_check"
+  FAILED tests/test_allowed_origins_db.py::test_column_default_gives_an_empty_list
+  =================== 1 failed, 8 passed, 1 warning in 1.79s ====================
+  ```
+- From `apps/api`: `uv run --env-file ../../.env.test pytest` (1111 passed, 3 skipped live tests, 1 failed — same acceptance test fixture bug above):
+  ```
+  =========================== short test summary info ===========================
+  FAILED tests/test_allowed_origins_db.py::test_column_default_gives_an_empty_list
+  ======= 1 failed, 1111 passed, 3 skipped, 1 warning in 87.80s (0:01:27) =======
+  ```
+- From repo root: `docker compose build web` — Docker is not reachable from this sandbox:
+  ```
+  WARNING: Error loading config file: open C:\Users\Kyro PC\.docker\config.json: Access is denied.
+  docker: unknown command: docker compose
+  ```
+  The reviewer should run `docker compose build web` outside the sandbox. As an offline check of the same standalone runtime layout (`standalone` + `.next/static` + `public`), running `node server.js` in a temporary directory returned:
+  ```
+  standalone /widget.js: 200 application/javascript; charset=UTF-8
+  standalone /embed/pk_t031_only_a: 200 frame-ancestors 'self' http://host-a.test
+  standalone /embed/pk_t031_missing: 404 frame-ancestors 'none'
+  ```
+- From `apps/web`: `npm run lint`, `npm run typecheck`, `npm run build` (all exit 0):
+  ```
+  > web@0.1.0 lint
+  > eslint
 
-**Deviations from the spec.** Or `None`.
+  > web@0.1.0 typecheck
+  > next typegen && tsc --noEmit
+  Generating route types...
+  ✓ Types generated successfully
 
-**Notes.** Ideas, risks, anything the reviewer should look at first.
+  > web@0.1.0 build
+  > next build
+  ▲ Next.js 16.5.0 (Turbopack)
+  ✓ Compiled successfully in 735ms
+  ✓ Generating static pages using 5 workers (4/4) in 201ms
+  Route (app)
+  ┌ ◐ /
+  ├ ○ /_not-found
+  └   /embed/[key]
+    └ ◐ /embed/[key]
+
+  ƒ Proxy (Middleware)
+  ```
+- From `apps/web`: `npm run test:e2e` (ports 3100 and 3101 verified free before and after):
+  - Plain `npm run test:e2e` inside the sandbox hit the same sandbox `HTTP_PROXY` pre-check issue as T-030 (`Error: http://127.0.0.1:3101/ready is already used...`).
+  - With `$env:NO_PROXY='127.0.0.1,localhost'; $env:no_proxy='127.0.0.1,localhost'` using the unmodified `playwright.config.ts`:
+    - `tests/proxy.spec.ts` (2), `tests/widget-unit.spec.ts` (3), and `tests/widget-details.spec.ts` (7) all passed (12/12):
+      ```
+      Running 12 tests using 2 workers
+        ok  1 [chromium] › tests\proxy.spec.ts:5:1 › forwards /v1 requests to the API with method, path, query, headers and body (108ms)
+        ...
+        ok 10 [chromium] › tests\widget-unit.spec.ts:18:1 › an invalid API_URL throws (2ms)
+        ok 11 [chromium] › tests\widget-details.spec.ts:236:3 › widget.js loader edge cases › blank data-assistant adds nothing and logs an error (176ms)
+        ok 12 [chromium] › tests\widget-details.spec.ts:250:3 › widget.js loader edge cases › script in head mounts after DOMContentLoaded, handles PT lang, Esc close, no globals or storage (1.7s)
+      ```
+    - All `widget.spec.ts` browser tests that navigate to the synthetic `http://host-a.test` / `http://host-pt.test` / `http://host-nolang.test` origins failed in Chromium 159 before any request reached `127.0.0.1:3100` (see acceptance-test issue #2 under Notes).
+  - Re-running the full 70-test suite (`--workers=2`) via a scratch config outside the repo that only adds Chromium `launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks"] }` passed **70/70 tests** (all 25 in `widget.spec.ts`, 3 in `widget-unit.spec.ts`, 7 in `widget-details.spec.ts`, and all 35 T-030 tests) before the known Windows-sandbox `webServer` teardown hang:
+    ```
+    Running 70 tests using 2 workers
+      ok  2 [chromium] › tests\embed-unit.spec.ts:27:1 › parseEmbedConfig reads valid trimmed values (6ms)
+      ...
+      ok 34 [chromium] › tests\widget.spec.ts:88:3 › widget.js loader › GET /widget.js is served as JavaScript (36ms)
+      ok 35 [chromium] › tests\widget.spec.ts:94:3 › widget.js loader › a static page with only the script tag gets a launcher; the iframe is created on first open (444ms)
+      ok 38 [chromium] › tests\widget.spec.ts:119:3 › widget.js loader › Close in the panel hides it, keeps the same frame and returns focus to the launcher (823ms)
+      ...
+      ok 61 [chromium] › tests\widget.spec.ts:286:3 › frame-ancestors on /embed/<key> › an unknown key gets 404 and frame-ancestors 'none' (79ms)
+      ok 64 [chromium] › tests\widget.spec.ts:293:5 › frame-ancestors on /embed/<key> › an API failure gets 502 and frame-ancestors 'none' (pk_t031_bad_shape) (16ms)
+      ok 65 [chromium] › tests\widget.spec.ts:300:3 › frame-ancestors on /embed/<key> › the browser shows the panel inside a page on an allowed origin (998ms)
+      ...
+      ok 70 [chromium] › tests\embed.spec.ts:545:3 › R-WID-05: at 1440 px the panel fills the frame with no horizontal scroll (673ms)
+    ```
+
+**Deviations from the spec.**
+None. No acceptance test, `playwright.config.ts`, `fake-api.mjs`, `embed-chat.tsx`, `widget-strings.ts`, `app/embed/[key]/page.tsx`, `docs/spec/*`, `docs/decisions.md`, or `docs/PLAN.md` was modified.
+
+**Notes.**
+1. **Acceptance test bug #1 (`apps/api/tests/test_allowed_origins_db.py:45,95`).** `test_column_default_gives_an_empty_list` calls `make_tenant(None)`, which inserts `kind = 'sandbox'` with `expires_at = None`. That violates `tenant_check` (`CHECK (kind <> 'sandbox' OR expires_at IS NOT NULL)` in `apps/api/app/migrations/0001_initial.sql:20`), raising `psycopg.errors.CheckViolation` during fixture setup before hitting the API route. Per `AGENTS.md` section 4, the acceptance test was not edited. Suggested fix for the writer: pass `expires_at=datetime.now(UTC) + timedelta(hours=1)` in `test_column_default_gives_an_empty_list` (or default `expires_at` in `make_tenant` when `origins is None`).
+2. **Acceptance test bug #2 (`apps/web/tests/widget.spec.ts` vs Chromium 159 Local Network Access).** In `Chrome/159.0.8154.6` (bundled by `@playwright/test` `1.65.2`), Playwright `context.route("http://host-a.test/", route => route.fulfill(...))` creates a synthetic non-secure document with no real loopback remote IP, so Chromium's Local Network Access check aborts `<script src="http://127.0.0.1:3100/widget.js">` client-side (`send: -1`, `net::ERR_FAILED`) before any request reaches Next.js:
+   `Access to script at 'http://127.0.0.1:3100/widget.js' from origin 'http://host-a.test' has been blocked by CORS policy: The request client is not a secure context and the resource is in more-private address space 'loopback'.`
+   This happens even with all proxy env vars unset (and even for `https://host-a.test` or `http://localhost:3112` when fulfilled via `route.fulfill`, where Chromium reports `Permission was denied for this request to access the 'loopback' address space`). No server response header can satisfy it because Chromium blocks the request before connecting, and production `widget.js` is served over public HTTPS rather than loopback. Per `AGENTS.md` section 4, neither `widget.spec.ts` nor `playwright.config.ts` was edited. Suggested fix for the writer: either pass `launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks"] }` in `widget.spec.ts` / `playwright.config.ts`, or serve the synthetic host page from a real local `127.0.0.1` HTTP server on another port (as `widget-details.spec.ts` does, which passes under the unmodified `playwright.config.ts`).
+3. **Minor hydration flake observed in `apps/web/tests/widget.spec.ts:71-74,128`.** Under 6 parallel workers against `next dev`, `openPanel` waits only for `getByTestId("panel")` (which SSR streams immediately) and then `widget.spec.ts:128` clicks `Close` before React finishes hydrating `onClick={postClose}` in the iframe. Under `--workers=2` it passed cleanly; waiting for the loaded heading/button state in `openPanel` (or checking post-hydration) would make it immune to parallel dev-server load.
+
+**Orchestrator note (2026-12-10).** The writer fixed the three acceptance-test faults of Notes 1 to 3 in a separate commit (`test: fix three T-031 acceptance test faults...`): the column-default tenant gets an expiry; `widget.spec.ts` launches Chromium with `--disable-features=LocalNetworkAccessChecks`; `openPanel` waits for the assistant title. The orchestrator also renamed the made-up host `api.internal` to `backend.test` in three literals of `apps/web/tests/widget-details.spec.ts`, because gitleaks read the percent-decoded URL as an API key; the test proves the same thing. No implementation file was touched. Run by the orchestrator outside the sandbox after the fix: `pytest tests/test_allowed_origins_db.py tests/test_allowed_origins_extra_db.py` 9 passed; `npx playwright test tests/widget.spec.ts tests/widget-unit.spec.ts tests/widget-details.spec.ts` 35 passed; `npm run lint` and `npm run typecheck` clean. Not run: `docker compose build web` (left to the reviewer, as the Handoff says).
 
 ## Review (reviewer)
 
