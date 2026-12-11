@@ -1,6 +1,6 @@
 # T-027b — One copy of each duplicated helper (audit A5)
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
@@ -171,10 +171,27 @@ None.
 
 | Requirement | Result | Evidence |
 |---|---|---|
-| | | |
+| Redaction: one copy | pass | `app/redact.py:9` is the body of the old `seed._redact_text` line for line; `seed._redact_text`, `ingest._redact_url`, `migrate._secrets_to_redact` and `migrate._redact` are deleted (grep finds no old name in `app/` or `tests/`). Every call site passes the same secrets as before (`ingest.py:418,442`: `maintenance_url, app_url`; `migrate.py:186`: `admin_url, app_password, maintenance_password`; `seed`, `eval`, `accent_check`: unchanged arguments). No call lost redaction. |
+| Slug rule: one copy | pass | `app/text.py:6` is the old seed rule (adds `value == value.strip()`), with the data-folder comment; copies in `seed.py` and `golden_check.py` deleted; `golden_check`, `seed`, `eval`, `accent_check` import it. No caller lost a check. |
+| Vector literal: one copy | pass | `ingest._vector_literal` deleted; `ingest.py:26` imports it from `app.search`; `search.py` unchanged. Both `ingest` call sites (`ingest.py:243,349`) sit inside the existing broad handlers, so a rejected vector still marks the document `failed` or aborts `reembed` with old chunks kept (`test_shared_helpers_extra_db.py`). |
+| `R-RET-01`, `R-RET-03` (search, prompt, threshold unchanged) | pass | `git diff --stat f7acf35 HEAD` (the aviation rerun commit, also the merge base) over `app/search.py`, `answer.py`, `pipeline.py`, `verify.py`, `config.py`, `app/migrations`, `eval/` is empty. Guard tests pass. `eval.py` and `accent_check.py` change only imports and the two renames. |
+| `R-EVL-02` (`golden_check`) | pass | Stricter slug rule checked on both frozen sets: aviation 38 sources, clinic 35 sources, 0 slugs with surrounding spaces. |
+| `R-ING-05`, `R-ING-06`, `R-EVL-03` | pass | `-k "eval or seed or ingest or migrate or golden or accent"`: 316 passed. |
+| Acceptance tests not weakened | pass | `git diff 1396b5c 2f5de9d -- apps/api/tests/test_shared_helpers_unit.py` is empty. No existing test edited or deleted. |
+| Out-of-scope content | pass | No new dependency (`pyproject.toml`, `uv.lock` untouched), no config key, no migration, no hard-coded limit, no secret. New code and tests read no environment file and open no network connection (the CLI test replaces `ProviderLayer` with a fake; URLs are `example` hosts). DB tests use only the `db` fixture (test Postgres). |
 
-**Commands run by the reviewer.**
+**Behavior changes named by the orchestrator** (all three are listed in the Spec under "Behavior that changes"; intended, not findings):
+- `migrate` and `ingest` now also redact a key=value password: stricter redaction, no loss. Probed `redact_text` with plain passwords, `a=b`, quotes, backslash, `%zz`, NUL, `=`, `host=`, `password=`: each was redacted, none raised, so the redaction itself cannot crash inside an error handler.
+- `golden_check` rejects a slug with spaces around it: no frozen golden item affected (see above).
+- `ingest` rejects an all-zero vector and names `query_vector` in its errors: covered by `test_ingest_uses_the_search_vector_literal` and the two implementer DB tests.
+
+**Commands run by the reviewer.** From `apps/api`:
+- `uv run --env-file ../../.env.test pytest tests/test_shared_helpers_unit.py tests/test_shared_helpers_extra_db.py -q` → `40 passed in 1.25s`
+- `uv run --env-file ../../.env.test pytest -q -k "eval or seed or ingest or migrate or golden or accent"` → `316 passed, 790 deselected, 1 warning in 44.13s`
+- `uv run ruff check .` → `All checks passed!`; `uv run ruff format --check .` → `81 files already formatted`
+- Full suite not rerun; Handoff shows `1103 passed, 3 skipped`. CI is the independent check.
 
 **Findings.**
+1. **minor** — The search copy of `_vector_literal` is also stricter than the old ingest copy in two ways the Spec does not list: it rejects numeric strings (the old copy accepted `"0.5"` through `float()`), and it raises `ValueError` instead of `TypeError` for a non-numeric item. No effect in practice: providers return floats, and both `ingest` call sites catch `Exception`. Worth a line in the Spec's list next time.
 
-**Verdict.**
+**Verdict.** approved.
