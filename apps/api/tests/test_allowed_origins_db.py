@@ -41,7 +41,8 @@ def make_tenant(db):
         tenant_id = uuid.uuid4()
         key = f"pk_{tenant_id.hex}"
         with psycopg.connect(db.admin) as connection:
-            if origins is None:  # column default
+            if origins is None:  # column default; a sandbox must have an expiry (tenant_check)
+                expires_at = expires_at or datetime.now(UTC) + timedelta(hours=1)
                 connection.execute(
                     "INSERT INTO tenant (id, slug, name, kind, default_locale, public_key, "
                     "expires_at) VALUES (%s, %s, 'Test', 'sandbox', 'en', %s, %s)",

@@ -28,6 +28,11 @@ const CONFIG = {
   notices: [],
 };
 
+// Host pages are answered by route.fulfill, so Chromium sees a page with no real address
+// loading a script from loopback and its Local Network Access check blocks it before any
+// request leaves the browser. Real hosts load widget.js from a public HTTPS origin.
+test.use({ launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks"] } });
+
 type HostOptions = { origin?: string; key?: string | null; lang?: string | null };
 
 function hostHtml({ key = KEY, lang = "en" }: HostOptions): string {
@@ -68,9 +73,14 @@ function embedFrame(page: Page): Frame {
   return frame;
 }
 
+// Waits for the assistant's title, which appears only after the panel has hydrated and
+// loaded its config, so a click on Close reaches React's handler.
 async function openPanel(page: Page) {
   await launcher(page).click();
   await expect(page.frameLocator("iframe").getByTestId("panel")).toBeVisible();
+  await expect(
+    page.frameLocator("iframe").getByText(`${CONFIG.name} assistant`),
+  ).toBeVisible();
 }
 
 function frameAncestors(response: APIResponse): string[] {
