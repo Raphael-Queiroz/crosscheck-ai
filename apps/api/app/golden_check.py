@@ -6,7 +6,7 @@ from pathlib import Path
 from pypdf.errors import PyPdfError
 
 from app.pdf import extract_pages
-from app.text import normalize
+from app.text import is_valid_slug, normalize
 
 VALID_LANGUAGES = frozenset({"en", "pt"})
 VALID_TYPES = frozenset({"direct", "hard", "unanswerable", "cross_language"})
@@ -14,19 +14,6 @@ VALID_TYPES = frozenset({"direct", "hard", "unanswerable", "cross_language"})
 
 def _is_non_empty_str(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def _is_valid_slug(value: object) -> bool:
-    # Keep document lookup strictly inside --pdf-dir as <dir>/<slug>.pdf.
-    return (
-        isinstance(value, str)
-        and bool(value.strip())
-        and "/" not in value
-        and "\\" not in value
-        and ":" not in value
-        and "\x00" not in value
-        and value not in {".", ".."}
-    )
 
 
 def _single_line(text: str) -> str:
@@ -142,7 +129,7 @@ def check_golden_file(golden_path: Path, pdf_dir: Path) -> tuple[int, int, list[
                 continue
 
             slug = src.get("document_slug")
-            slug_valid = _is_valid_slug(slug)
+            slug_valid = is_valid_slug(slug)
             if not slug_valid:
                 problems.append(
                     f"{label}: source #{idx} 'document_slug' must be a valid non-empty string"

@@ -2,11 +2,12 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
+
+from app.redact import redact_text
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 EMBED_DIM_PLACEHOLDER = "{{EMBED_DIM}}"
@@ -152,27 +153,6 @@ def migrate(
     return applied
 
 
-def _secrets_to_redact(
-    admin_url: str, app_password: str, maintenance_password: str
-) -> tuple[str, ...]:
-    secrets = [admin_url, app_password, maintenance_password]
-    try:
-        parsed = urlsplit(admin_url)
-    except ValueError:
-        parsed = None
-    if parsed and parsed.password:
-        secrets.append(parsed.password)
-        secrets.append(unquote(parsed.password))
-    return tuple(sorted({secret for secret in secrets if secret}, key=len, reverse=True))
-
-
-def _redact(text: str, secrets: tuple[str, ...]) -> str:
-    redacted = text
-    for secret in secrets:
-        redacted = redacted.replace(secret, "***")
-    return redacted
-
-
 def main(env: Mapping[str, str] | None = None) -> int:
     source = os.environ if env is None else env
     missing = [key for key in REQUIRED_ENV_KEYS if not (source.get(key) or "").strip()]
@@ -203,8 +183,12 @@ def main(env: Mapping[str, str] | None = None) -> int:
             embed_dim=embed_dim,
         )
     except Exception as exc:
-        secrets = _secrets_to_redact(admin_url, app_password, maintenance_password)
-        message = _redact(f"{type(exc).__name__}: {exc}", secrets)
+        message = redact_text(
+            f"{type(exc).__name__}: {exc}",
+            admin_url,
+            app_password,
+            maintenance_password,
+        )
         print(f"Migration failed: {message}", file=sys.stderr)
         return 1
 
