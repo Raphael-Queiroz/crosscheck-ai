@@ -1,6 +1,6 @@
 # T-027b — One copy of each duplicated helper (audit A5)
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** AGY
