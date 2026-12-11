@@ -1,6 +1,6 @@
 # T-034 — `/try` page
 
-- **Status:** in-progress (spec check)
+- **Status:** in-progress (implementation)
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -87,9 +87,21 @@
 - Retrying a `busy` upload automatically; resuming a trial from another tab.
 - A live test against the real API or any provider.
 
+**Answers to the spec check (writer, 2026-12-11).** These are part of the spec; numbers follow the Spec check below.
+
+1. Leave `SiteShell` unchanged. D-036 point 1 (an owner decision) says the switch links to `/` and `/?lang=pt`; changing that is the owner's call, not this task's. The writer records it as a question for the owner.
+2. (a) Once a trial exists, keep `try.title` and `try.notice` visible above parts 2 to 4 (`R-UI-06`); hide only the `try.accept` checkbox and the `try.start` button. (b) On a lost trial (point 8), hide upload, files and chat, forget the trial key, and show the checkbox **unticked** with `try.start` disabled: each new trial needs a fresh acceptance (`R-SBX-01`).
+
 ## Spec check (implementer, before any code)
 
-Questions and contradictions, or `No questions`.
+Checked against `docs/spec/requirements.md` (`R-UI-03`, `R-SBX-01`, `R-SBX-04`, `R-UI-06`, `R-OPS-04`), `docs/spec/architecture.md` (sections 2, 6, 8, 9), `docs/decisions.md` (D-011, D-019, D-036, D-037 point 8, D-038), `docs/spec/ui-brief.md` (sections 1, 2, 3, 4, 6, 7), `docs/tasks/T-033-sandbox-api.md`, `apps/api/app/main.py`, the existing `apps/web/` files, `docker-compose.yml`, `apps/web/playwright.config.ts`, `apps/web/tests/try.spec.ts`, and the Next.js 16.5.0 `connection` guide. Nothing under `apps/api/` is needed (freeze respected), all strings and reason mappings align across `ui-brief.md`, D-038, and `try.spec.ts`, and no bug was found in the acceptance tests.
+
+Two questions before coding:
+
+1. **`SiteShell` EN/PT switch target on `/try` (`apps/web/components/site-shell.tsx:71-85`, D-036, Spec point 2).** `SiteShell` currently hardcodes the header `EN` and `PT` switch links to `/` and `/?lang=pt` (matching D-036 point 1's wording from T-032). On `/try`, clicking `PT` or `EN` in the header would therefore navigate back to the home page instead of toggling `/try` and `/try?lang=pt`. Confirm whether `SiteShell` should stay unchanged (linking to `/` and `/?lang=pt`) or accept an optional `path` prop (default `"/"`) so `/try` switches between `/try` and `/try?lang=pt` (leaving `/` unchanged).
+2. **Part 1 (Notice) while a trial is active, and state on a lost trial (Spec points 3, 8, 9; `R-UI-06`; `ui-brief.md` section 4).** Point 3 hides upload/files/chat before a trial exists, point 8 says on `401`/`404` to "show `try.lost`, and show the notice again so the visitor can start a new trial", and point 9 + `ui-brief.md` section 4 describe four parts top to bottom while `R-UI-06` requires the trial notice to stay visible. Confirm:
+   - *(a)* Once a trial is active, should Part 1 keep `try.title` and `try.notice` visible above parts 2–4 (hiding only the `try.accept` checkbox and `try.start` button), or hide `try.notice` too (keeping only `try.title`) until a trial is lost?
+   - *(b)* On a lost trial (point 8), should upload/files/chat be hidden again and `try.accept` reset to unchecked (requiring a fresh tick before starting a new trial), or stay checked?
 
 ## Handoff (implementer)
 
