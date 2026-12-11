@@ -1,6 +1,6 @@
 # T-032 — Home and the two showcase sites
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -183,3 +183,43 @@ None. No acceptance test, `playwright.config.ts`, `fake-api.mjs`, `widget.js`, `
 3. **Standalone `404` HTML check.** With multiple root layouts and no `app/layout.tsx`, `/_not-found` returns HTTP 404 cleanly (verified in the standalone probe above).
 
 ## Review (reviewer)
+
+Reviewed from `git diff main...HEAD` (commits `7cadb70`, `8e56944`, `7797670`, `1b8c546`), not from the Handoff text.
+
+| Requirement / rule | Result | Evidence |
+|---|---|---|
+| `R-UI-01` | pass | `apps/web/app/(main)/page.tsx:15-70`: `home.title` in the only `<h1>`, subtitle, two cards with `<h2>` titles and bodies inside `#demos`, `home.try` as the main `Button` to `withLang("/try")`. `resolveSiteLang` (`lib/site-strings.ts:83-85`) gives Portuguese only for `lang=pt`. All 18 strings of `lib/site-strings.ts` match ui-brief section 7 in both languages (script comparison by the reviewer, 0 differences). One click from each card reaches the demo site with a launcher and no form (`home.spec.ts:215-224` passed). |
+| `R-UI-02` | pass | `components/demo-site.tsx:42`: one plain `<script src="/widget.js" data-assistant={assistantKey} async />`, no `next/script`, no iframe; keys `pk_clinic_demo` and `pk_aviation_demo` (`app/demo/*/page.tsx:11`) equal `seed/tenants.yaml:11,27`. Suggested questions come from `seed/tenants.yaml` `modules.suggested_questions` → `GET /v1/assistants/{key}` (`apps/api/app/main.py:235`) → panel (`components/embed-chat.tsx:505-511`). Against the real data, each site has four questions; the golden sets give clinic `cl-guia-02` (pt, answerable), `cl-guia-03` (pt, answerable), `cl-u01` (unanswerable), `cl-guia-09` (en, cross-language); aviation `av-30b-02`, `av-30b-05` (en, answerable), `av-30b-u3` (unanswerable), `av-4313-03` (pt, cross-language). The latest evaluation runs (`eval/results/2026-12-09-clinic.json`, `2026-12-10-aviation.json`, read only) show `correct_refusal: true` for both unanswerable items and `answer_correct: true` for the six others, so the "one refused" and "one in the other language" conditions hold with the seed, not only with the test's fake answers. |
+| `R-UI-06` | pass | `notice.clinic` (pt) and `notice.aviation` (en) rendered at the top of `<main>` with no responsive hiding (`demo-site.tsx:27-32`); visible at 360 px and 1440 px (reviewer, browser pane on a local production build, port 3199). The trial notice belongs to T-034. |
+| D-036 (1) | pass | Switch links `/` and `/?lang=pt` with `aria-current="true"` only on the current language (`components/site-shell.tsx:69-84`); with `?lang=pt` the logo, the four header links and the trial button carry `?lang=pt` (`withLang`, `lib/site-strings.ts:87-94`, hash kept after the query); the demo-card links never do (`page.tsx:46,62`); `<html lang="en">` (`app/(main)/layout.tsx`) and `lang="pt-BR"` on the wrapper (`site-shell.tsx:39-40`). Footer links are external, so no parameter. |
+| D-036 (2) | pass | `SOURCE_REPO_URL` and `CASE_STUDY_URL = …#readme` (`lib/site-strings.ts:4-6`), plain `<a href>` in the same tab, so no `rel` needed. |
+| D-036 (3) | pass | Header links to `/try`, `/install`, `/quality` (`site-shell.tsx:57-68`). |
+| D-036 (4) | pass | `lib/health.ts` deleted, no remaining import; the status CSS (`.status*`, `.dot`, `--surface`, `--text`, `--ok`, `--error`, `--checking`) removed and no other file used it (`grep`). |
+| D-035 (3) | pass | `<html lang="pt-BR">` (`app/demo/clinic/layout.tsx:12`) and `<html lang="en">` (`app/demo/aviation/layout.tsx:12`); launchers read `Pergunte` and `Ask us` (tests and screenshots). Leaving `/` for a demo site crosses root layouts, so it is a full page load and `widget.js` runs (`home.spec.ts:215-224`). |
+
+**Points the owner asked to check.**
+1. `globals.css`: the removed `main` and `h1` rules were inside `@layer base`. The embed page has no `<main>`; the panel's only `<h1>` (`embed-chat.tsx:457`) sets `m-0 text-sm` as utilities, which already won over the base layer. The panel is unchanged; the T-030 and T-031 browser suites, layout checks at 360/400/1440 px included, pass. Pass.
+2. Suggested questions: see `R-UI-02` above. Pass.
+3. Real tag, seed keys, one click from home, label from `<html lang>`: see `R-UI-02` and D-035 (3). Pass.
+4. Notices at both widths: see `R-UI-06`. Pass.
+5. `?lang=pt` on Crosscheck links, none on demo links: see D-036 (1). Pass.
+6. No `dangerouslySetInnerHTML`, `innerHTML` or HTML strings in the diff; every string is rendered as React text. The only personal data is the repository address. Pass.
+
+**Acceptance tests.** `7797670` (implementer) touches no file under `apps/web/tests/` (`git diff 7cadb70 HEAD -- apps/web/tests` is empty). The writer's change to `embed-details.spec.ts:278-281` does not weaken the T-030 test: its purpose is that the home page still renders after a `404` embed; the old checks targeted the API status block that D-036 (4) removes, and the new check asserts the new `<h1>` by level and full name. Branch coverage of the new code: `resolveSiteLang` (`pt`, other value, empty) and `withLang` (EN, PT without hash, PT with hash) are all exercised by `home.spec.ts`; the components have no other branch than `isPt`/`lang === …`, also exercised. No major gap.
+
+**Diff hygiene.** No dependency change (`package.json`, `package-lock.json` untouched); no secret; no code that reads environment files or opens network connections (the only file read is `seed/tenants.yaml` in the writer's test); no change to `widget.js`, `proxy.ts`, the API, the seed or `eval/`; `docs/PLAN.md` changes only the T-032 row. `docs/spec/ui-brief.md` and `docs/decisions.md` changes are the writer's D-036 (owner, 2026-12-10). Pixel widths are ui-brief layout values, not limits.
+
+**Commands run by the reviewer.** From `apps/web`, ports 3100 and 3101 free before the run.
+- `npm run lint` → exit 0.
+- `npm run typecheck` → `✓ Types generated successfully`, exit 0.
+- `npm run build` → `✓ Generating static pages using 7 workers (6/6)`, routes `/`, `/_not-found`, `/demo/aviation`, `/demo/clinic`, `/embed/[key]`, exit 0.
+- `npm run test:e2e` (unmodified config) → `86 passed (34.0s)`, exit 0; no hang at teardown in this run.
+- Local production build on port 3199 (`next start`, stopped by its task ID after use), browser pane at 360 and 1440 px: `/demo/clinic`, `/demo/aviation`, `/?lang=pt`, `/no-such-page`.
+
+**Findings.**
+- `minor` — Unmatched URLs (`/no-such-page`) now get Next.js's default 404 with no `<html lang>` and without `globals.css`, because the app has several root layouts and no `app/layout.tsx`; on `main` the 404 had `lang="en"` and the site's styles. The status is still 404, and no requirement of this task covers that page. The documented fix is `app/global-not-found.tsx` behind the experimental `globalNotFound` flag in `next.config.ts`, a configuration change this spec ruled out; suggested for a later web task (T-034 or T-035) or a small chore.
+- `minor` — `components/site-shell.tsx:53` hard-codes the nav `aria-label` (`Primary` / `Navegação principal`) instead of taking it from `lib/site-strings.ts`, and the key is not in ui-brief section 7.
+- `minor` — Untested, behaviour consistent with the spec and checked by hand: notice visibility at 360 px (the `widths` tests check only `h1` and overflow); `?lang=pt&lang=pt` (an array) shows English; focus ring and dark mode.
+- `minor` — `max-w-[1200px]` is repeated five times across `site-shell.tsx` and `demo-site.tsx`; one shared class or token would keep the column rule in one place.
+
+**Verdict.** approved
