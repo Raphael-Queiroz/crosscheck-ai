@@ -1,6 +1,6 @@
 # T-035a — `GET /v1/quality`: latest complete evaluation per showcase
 
-- **Status:** in-progress
+- **Status:** in-progress (implementation)
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
