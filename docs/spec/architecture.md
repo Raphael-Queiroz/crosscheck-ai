@@ -193,6 +193,7 @@ Every limit is a key. The defaults below are development defaults; production va
 | `DATABASE_URL`, `DATABASE_URL_MAINTENANCE` | — | `app` and `maintenance` roles |
 | `DATA_DIR` | `/data` | Root of tenant files |
 | `WORKER_POLL_SECONDS` | 2 | Wait of the ingestion worker when it finds no work or after an error (D-037) |
+| `EVAL_RESULTS_DIR` | `/eval-results` | Folder of `eval run` results read by `GET /v1/quality`, read-only (D-040) |
 
 ## 10. Evaluation files
 
