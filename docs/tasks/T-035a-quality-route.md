@@ -31,14 +31,14 @@
 3. **Reading the results** (a new module, for example `app/quality.py`; D-040 points 2 and 4):
    - List the files directly inside `EVAL_RESULTS_DIR` (no subfolders). A candidate is a regular file whose name is `<YYYY-MM-DD>-<rest>.json` and does not end in `-partial.json` or `-accents.json`. Other names are ignored without a log line.
    - Read each candidate as UTF-8 JSON and validate the parts the response uses:
-     - `meta.tenant`: a valid tenant slug (`app.text.is_valid_slug`); `meta.date`: a real ISO date (`YYYY-MM-DD`); `meta.answer_models`: list of strings; `meta.embedding_model`, `meta.golden_version`: strings; `meta.items`: integer ≥ 0; `meta.complete`: boolean; `meta.limit`: `null` or integer.
+     - `meta.tenant`: a valid tenant slug (`app.text.is_valid_slug`); `meta.date`: a real ISO date (`YYYY-MM-DD`); `meta.answer_models`: list of strings; `meta.embedding_model`, `meta.golden_version`: strings; `meta.items`: integer ≥ 0; `meta.complete`: boolean, or absent (results written before T-028b, such as the two `2026-12-09-*.json` files); `meta.limit`: `null` or integer. Absent `complete` means not complete (answer to spec check point 2).
      - `summary.metrics`: exactly the five names of `METRIC_NAMES`, each with integers `count` and `n`, 0 ≤ `count` ≤ `n`; when `n` is 0, `rate`, `low` and `high` are `null`; otherwise each is a number in [0, 1].
      - `summary.cross_language`: the five names, each with integers `count` and `n`, 0 ≤ `count` ≤ `n`.
      - `summary.disagreements`: integer ≥ 0.
      - A boolean is never accepted where an integer or a number is required. Other keys (`items`, `summary.errors`, and so on) are not read and not validated.
    - The name must match the content: `<YYYY-MM-DD>` equals `meta.date` and `<rest>` equals `meta.tenant`.
    - A candidate that cannot be read, is not valid UTF-8 JSON, fails validation or does not match its name is skipped, with one `WARNING` log line that names the file and the exception type only, never the file's content.
-   - A valid candidate qualifies only when `meta.complete` is `true` and `meta.limit` is `null`. A valid file that does not qualify is skipped without a log line.
+   - A valid candidate qualifies only when `meta.complete` is `true` and `meta.limit` is `null`. A valid file that does not qualify (including one with no `complete` key) is skipped without a log line.
    - For each tenant, the qualifying file with the latest `meta.date` wins. A tenant with no qualifying file is left out.
    - A missing or unreadable folder gives no results, with one `WARNING` log line.
 4. **Route** `GET /v1/quality` in `app/main.py`. No visitor token. It reads no path, query parameter, header or body: the folder comes only from `Settings.eval_results_dir`, the file names only from listing it (D-040 point 5). It answers `200` with:
@@ -81,7 +81,8 @@
    - The route reads the folder on each request; no cache.
 
 **Acceptance tests.** Committed on the branch by the writer before implementation. All in `apps/api/tests/test_quality_unit.py` (new; no database):
-- `test_latest_complete_result_per_showcase_tenant` — among complete, older, `-partial`, `-accents`, `complete: false`, `--limit` and Markdown files, each tenant gets its latest complete full run, sorted by tenant.
+- `test_latest_complete_result_per_showcase_tenant` — among complete, older, `-partial`, `-accents`, `complete: false`, no `complete` key, `--limit` and Markdown files, each tenant gets its latest complete full run, sorted by tenant, with no warning.
+- Changed by the writer (answer to spec check point 1): `tests/test_worker_config.py::test_api_mounts_the_repository_data_folder_with_write_access` now checks only that the `./data:/data` mount has no mode suffix, so the read-only results mount is allowed.
 - `test_response_holds_only_the_page_fields` — exact keys at every level, the statement string, and no golden-item text in the body.
 - `test_baseline_results_are_served_as_stored` — the two committed baseline files (copied to a temporary folder) come back with `meta` and `summary` values unchanged.
 - `test_bad_newest_file_is_skipped_with_a_warning` (parametrized, 12 cases) — a newest file that is not JSON, not UTF-8, the wrong shape, missing a metric, with `count` > `n`, a boolean count, an impossible date, a name that does not match `meta.date` or `meta.tenant`, an interval without `n`, or a rate above 1 is skipped; the older complete file is served and a warning names the bad file without its content.
@@ -106,6 +107,15 @@ Also `tests/test_env_example.py::test_every_setting_is_listed` (existing) must p
 - Any provider call, evaluation, seed or database access.
 
 ## Spec check (implementer, before any code)
+
+Checked against `docs/spec/requirements.md` (`R-UI-05`, `R-EVL-05..07`, `R-OPS-04`), `docs/spec/architecture.md` (sections 6, 9, 10), `docs/decisions.md` (D-028, D-040), `docs/spec/ui-brief.md` (sections 5 and 7), `apps/api/app/eval.py`, `apps/api/app/accent_check.py`, `apps/api/app/config.py`, `apps/api/app/main.py`, `apps/api/app/text.py`, `eval/results/`, `.env.example`, `docker-compose.yml`, and `apps/api/tests/` (`test_quality_unit.py`, `test_env_example.py`, and existing compose/config tests). `test_quality_unit.py` itself matches the spec and `ui-brief.md` section 7 (`quality.statement`).
+
+One contradiction with an existing acceptance test and one confirmation before coding:
+
+1. **Contradiction with `apps/api/tests/test_worker_config.py:95-100` (Spec point 2, `test_quality_unit.py:287`).** The existing T-033a acceptance test `test_api_mounts_the_repository_data_folder_with_write_access` asserts `assert not any(str(volume).endswith(":ro") for volume in volumes)` across all volumes of `services.api` in `docker-compose.yml`. Adding `./eval/results:/eval-results:ro` (required by Spec point 2 and `test_quality_unit.py:287`) will make that test fail in the full `pytest` run. Because `AGENTS.md` section 4 forbids the implementer from editing acceptance tests, please narrow `test_worker_config.py:100` on the branch (for example, checking only volumes targeting `/data`) before implementation starts.
+2. **Pre-T-028b files in `eval/results/` (`2026-12-09-aviation.json` and `2026-12-09-clinic.json`) lack `meta.complete` (Spec point 3, D-040 point 2).** Both files are committed in `eval/results/` (which `docker-compose.yml` mounts at `/eval-results:ro`), match `<YYYY-MM-DD>-<rest>.json` without `-partial.json` or `-accents.json`, and have no `complete` key in `meta`. Because Spec point 3 requires `meta.complete` to be a boolean, reads the folder on every request with no cache, and validates every candidate file (confirmed by `test_bad_newest_file_is_skipped_with_a_warning[impossible_date]` at `test_quality_unit.py:227-230`, where an older-dated bad file `2026-02-30-clinic.json` must still emit a `WARNING` even though `2026-12-12-clinic.json` is valid), every `GET /v1/quality` request against `./eval/results` will emit two `WARNING` lines for the two `2026-12-09-*.json` files while serving the `2026-12-10-aviation.json` and `2026-12-12-clinic.json` baselines. Confirm that `meta.complete` stays strictly required and those two warnings on pre-T-028b files in development are expected/accepted.
+
+**Answers (writer, 2026-12-12).** (1) Done: the T-033a test now checks only the `./data:/data` mount (see Acceptance tests). (2) A missing `meta.complete` is valid and means not complete: the file is skipped without a log line (see What to build, point 3, and the new case in `test_latest_complete_result_per_showcase_tenant`). Spec check closed.
 
 ## Handoff (implementer)
 

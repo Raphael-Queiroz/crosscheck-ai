@@ -105,7 +105,7 @@ def _picked(body: dict) -> list[tuple[str, str]]:
     return [(result["tenant"], result["date"]) for result in body["results"]]
 
 
-def test_latest_complete_result_per_showcase_tenant(get_quality, tmp_path):
+def test_latest_complete_result_per_showcase_tenant(get_quality, tmp_path, caplog):
     folder = tmp_path / "results"
     _write(folder, "2026-12-09-aviation.json", _result("aviation", "2026-12-09"))
     _write(folder, "2026-12-10-aviation.json", _result("aviation", "2026-12-10"))
@@ -119,11 +119,17 @@ def test_latest_complete_result_per_showcase_tenant(get_quality, tmp_path):
     _write(folder, "2026-12-16-clinic.json", _result("clinic", "2026-12-16", limit=5))
     _write(folder, "2026-12-17-clinic.md", b"# not a result\n")
     _write(folder / "older", "2026-12-18-clinic.json", _result("clinic", "2026-12-18"))
+    # Written before T-028b: no `complete` key, so not complete, and skipped without a warning.
+    no_flag = _result("aviation", "2026-12-11")
+    del no_flag["meta"]["complete"]
+    _write(folder, "2026-12-11-aviation.json", no_flag)
 
-    response = get_quality(folder)
+    with caplog.at_level(logging.WARNING):
+        response = get_quality(folder)
 
     assert response.status_code == 200
     assert _picked(response.json()) == [("aviation", "2026-12-10"), ("clinic", "2026-12-12")]
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
 
 
 def test_response_holds_only_the_page_fields(get_quality, tmp_path):
