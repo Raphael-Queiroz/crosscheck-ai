@@ -25,6 +25,7 @@ from app.logs import configure_logging, tenant_scope
 from app.pipeline import answer_question
 from app.pipeline import summarize_usage as _summarize_usage
 from app.providers import PgUsageStore, ProviderLayer, ProviderSettings
+from app.quality import QUALITY_STATEMENT, load_latest_results
 from app.tenancy import set_tenant
 from app.turnstile import verify_turnstile
 from app.verify import Outcome
@@ -126,6 +127,36 @@ class AssistantConfig(BaseModel):
 
 class AllowedOriginsResponse(BaseModel):
     allowed_origins: list[str]
+
+
+class QualityMetricResponse(BaseModel):
+    count: int
+    n: int
+    rate: int | float | None
+    low: int | float | None
+    high: int | float | None
+
+
+class QualityCrossLanguageMetricResponse(BaseModel):
+    count: int
+    n: int
+
+
+class QualityResultResponse(BaseModel):
+    tenant: str
+    date: str
+    answer_models: list[str]
+    embedding_model: str
+    golden_version: str
+    items: int
+    metrics: dict[str, QualityMetricResponse]
+    disagreements: int
+    cross_language: dict[str, QualityCrossLanguageMetricResponse]
+
+
+class QualityResponse(BaseModel):
+    statement: str
+    results: list[QualityResultResponse]
 
 
 class MessageRequest(BaseModel):
@@ -731,4 +762,13 @@ async def upload_sandbox_document(
         status="pending",
         page_count=stored.page_count,
         char_count=stored.char_count,
+    )
+
+
+@app.get("/v1/quality")
+def quality(settings: SettingsDep) -> QualityResponse:
+    """Latest complete evaluation summary per showcase tenant (R-UI-05, R-EVL-05..07, D-040)."""
+    return QualityResponse(
+        statement=QUALITY_STATEMENT,
+        results=load_latest_results(settings.eval_results_dir),
     )

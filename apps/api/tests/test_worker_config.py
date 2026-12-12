@@ -97,7 +97,8 @@ def test_api_mounts_the_repository_data_folder_with_write_access():
     volumes = data["services"]["api"].get("volumes") or []
 
     assert "./data:/data" in volumes
-    assert not any(str(volume).endswith(":ro") for volume in volumes)
+    # Only /data must be writable; read-only mounts such as eval results (T-035a) are fine.
+    assert not any(str(volume).startswith("./data:/data:") for volume in volumes)
     assert "files-data" not in (data.get("volumes") or {})
     assert not any(
         "files-data" in str(volume)
