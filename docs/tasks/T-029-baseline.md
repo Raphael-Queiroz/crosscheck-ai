@@ -1,6 +1,6 @@
 # T-029 — Baseline evaluation and evidence threshold
 
-- **Status:** in-progress
+- **Status:** done
 - **Milestone:** M2
 - **Critical:** no
 - **Implementer:** orchestrator (paid runs, owner-approved; no code)
@@ -73,4 +73,10 @@ The first aviation attempt aborted at item 1 because migration `0003_search.sql`
 
 - `RETRIEVAL_MIN_SIMILARITY` = 0.60 (2026-12-09, D-030), on the 2026-12-09 numbers, set in `.env` before the aviation rerun. Lowest answerable best similarity: 0.643 aviation, 0.663 clinic; unanswerable cut by the threshold: 3/15 clinic, 0/15 aviation; the model refused 15/15 in both.
 - Accents, evidence (2026-12-10, T-029a, `eval/results/2026-12-10-clinic-accents.md` on PR #42): clinic questions without accents keep the reference page in the top 8 in 35/35 answerable items, as with accents; ranks move within the top 8 in 6 items (4 better, 2 worse, worst 1 to 4 on `cl-priv-04`); no item crosses the 0.60 threshold either way; 89 free embeddings, US$ 0. Owner decision (2026-12-10, D-032): no change to the search for accents.
-- Pending: minimum quote length, third slot.
+- Closing decisions (2026-12-12, D-039), on the aviation (2026-12-10) and clinic (2026-12-12) baselines:
+  1. Minimum quote length: 20 characters, counted as the evaluation counts it. A shorter citation is dropped like one that fails verification; the value comes from configuration. Built in T-025a (critical, before M5). Smallest accepted quote: 22 (aviation), 29 (clinic); no answer has a citation under 20, so no new run is needed.
+  2. Third slot (`free-openrouter-muse`): not added; `LLM_SLOTS` and `GLOBAL_LLM_CALLS_PER_DAY` stay. 100 items, 0 errors, no answer on `paid-gemini`. Per slot, both tenants together: `free-gemini` 30/32 correct, 0 undue refusals, 0 dropped citations; `free-groq` 33/38 correct, 3 undue refusals, 6 dropped citations (checked against both result files by the orchestrator).
+  3. `av-4313-10`: citation correct 28/29 measured, 29/29 real (the citation points to another document that also states the answer). The golden set is corrected in T-013a, before the next evaluation.
+  4. Judges: the D-029 rule stays (both must accept) and the reports keep showing both readings. Clinic by the rule is 25/30 (25/29 among the items with a defined result); `cl-guia-08` counts as wrong only because `judge-groq` was unavailable. Aviation is 28/30.
+  5. New small task T-028c: the evaluation result keeps the text of the dropped citations, so the next run shows why `free-groq` loses citations. Before the next evaluation.
+- Closed. The aviation baseline is `eval/results/2026-12-10-aviation.md` and the clinic baseline is `eval/results/2026-12-12-clinic.md`; the 2026-12-09 results are records only.
