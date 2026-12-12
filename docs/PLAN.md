@@ -59,7 +59,7 @@ Done when: the first evaluation table (baseline) exists.
 | T-027a | Embedding answers without index, charges after HTTP 200 | R-LLM-05, R-LLM-03 | yes | done | 0 |
 | T-028 | Evaluation runner, metrics and table | R-EVL-03..07 | no | done | 0 |
 | T-028a | Judges see the verified citations; item interval in the result | R-EVL-05, R-EVL-07 | no | done | 0 |
-| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | in-progress | 0 |
+| T-029 | Baseline evaluation and evidence threshold (owner sees the numbers) | R-RET-03 | no | done | 0 |
 | T-029a | Accent check: search with and without accents (diagnostic for T-029) | R-RET-01, R-RET-03 (measured) | no | done | 0 |
 | T-029b | Evidence threshold defaults to 0.60, `-1` turns it off (audit A1, D-033) | R-RET-03 | no | done | 0 |
 | T-021b | A paid call with no answer keeps its reservation (audit A3, D-034) | R-LLM-03 | yes | done | 0 |
@@ -165,6 +165,11 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 | T-043 | Cleanup of trials and message retention | R-SBX-05 | no | todo | 0 |
 | T-044 | Safe rendering of model output | R-ABU-10 | no | todo | 0 |
 | T-045 | Provider switch drill: pin to paid and back | R-LLM-04 | no | todo | 0 |
+| T-025a | Minimum citation length in the verifier (20 characters, from configuration; D-039) | R-ANS-02..04 | yes | todo | 0 |
+| T-028c | The evaluation result keeps the text of dropped citations | R-EVL-03, R-EVL-07 | no | todo | 0 |
+| T-013a | Fix `av-4313-10` in the aviation golden set (D-039) | R-EVL-01 | no | todo | 0 |
+
+Added at the T-029 close (owner, 2026-12-12, D-039): T-025a runs before M5. T-028c and T-013a run before the next evaluation, whichever comes first (a rerun or T-053). T-025a builds a new configuration key and adds it to architecture section 9.
 
 Note from T-031 (owner, 2026-12-10): `GET /v1/assistants/{key}/allowed-origins` has no visitor token and needs a per-IP limit; the web server's call to it from `/embed/<key>` (`apps/web/proxy.ts`) has no timeout and no cache.
 
@@ -254,3 +259,46 @@ The orchestrator writes one short summary here when a milestone closes: what was
 - `docker-compose.prod.yml` lacks `SESSION_SECRET`, `TURNSTILE_SECRET` and `VISITOR_TOKEN_TTL_HOURS` (deploy is an owner gate, M5).
 - The client IP comes from `request.client.host`; behind the proxy that is the proxy's address until T-040.
 - `golden_check` prints a traceback instead of a report on a few extreme inputs (huge numbers, deep nesting, some corrupt PDFs).
+
+### M2 — Verifiable core (closed 2026-12-12, approved by the owner)
+
+**Delivered.**
+- T-020: PDF text extraction and chunks that never cross a page (`pypdf`, D-005, D-006).
+- T-021, T-021a, T-021b: provider layer with slots, rotation, cooldown, paid caps and embeddings; the app's own User-Agent (Groq refused urllib's); a paid call with no answer keeps its reservation (D-034).
+- T-022, T-027, T-027a: ingestion worker and document states; `python -m app.seed` indexes both showcases (8 documents, 5,036 chunks, paid key, D-017); embedding answers without an index no longer break it.
+- T-023, T-029a, T-029b: hybrid search; accents measured (D-032, no change); evidence threshold `RETRIEVAL_MIN_SIMILARITY` defaults to 0.60 (D-030, D-033).
+- T-024, T-025: answer contract and prompt; citation verifier and outcomes (D-024); a statement with no verified citation is removed (D-002).
+- T-026, T-026a, T-026b: messages route with logging and usage; document file route with isolation tests (D-026); tenant reads name the resolved tenant id.
+- T-028, T-028a, T-028b: evaluation runner, metrics and table; judges see the verified citations (D-029); a failed run keeps its finished items in a partial file.
+- T-027b: one copy of each duplicated helper (audit).
+- T-029: baseline on both showcases; decisions in D-030 and D-039.
+
+**Numbers measured** (50 items each, interval 20 s, two free answer slots plus two judges; 100 items, 0 errors, no answer on `paid-gemini`).
+
+| Metric | Aviation (2026-12-10) | Clinic (2026-12-12) |
+|---|---:|---:|
+| Correct refusal | 15/15 | 15/15 |
+| Undue refusal | 1/30 | 2/30 |
+| Citation correct | 28/29 | 28/28 |
+| Language correct | 29/29 | 28/28 |
+| Answer correct (both judges) | 28/30 (93.3%, CI 78.7–98.2) | 25/30 (83.3%, CI 66.4–92.7) |
+| Cross-language answer correct | 5/5 | 5/5 |
+| Dropped citations | 2 | 4 |
+| Unavailable judges | 0 | 1 (`cl-guia-08`) |
+
+- `av-4313-10` is citation correct 28/29 measured, 29/29 real (D-039). Clinic answer correct is 25/29 among the items with a defined result.
+- Per slot, both tenants together, over the answerable items: `free-gemini` 30/32 correct, 0 undue refusals, 0 dropped citations; `free-groq` 33/38 correct, 3 undue refusals, 6 dropped citations. No third slot (D-039).
+- Evidence threshold 0.60: lowest answerable best similarity 0.643 (aviation) and 0.663 (clinic); all 30 unanswerable items were refused in the two baseline runs (3 clinic items cut by the threshold, 27 by the model). Accents: without accents the reference page stayed in the top 8 in 35/35 clinic items.
+- Smallest accepted quote 22 (aviation) and 29 (clinic); no short-quote answers. Minimum quote length 20 (D-039).
+- Paid spending in M2: US$ 0.2439 of the US$ 1.00 cap (failed seed 0.0071 and diagnostics 0.0004; seed with `--retry-failed` 0.1623; first baseline runs of 2026-12-09 0.0337 and 0.0110; reruns 0.0151 and 0.0143; the sum of the seven is 0.2439, as in the log above).
+
+**Rework rounds.** T-021, T-026 and T-026a: 1 each. Every other M2 task: 0.
+
+**Open risks.**
+- The minimum citation length is decided but not built (T-025a, critical, before M5). Until then a very short quote can verify against almost any chunk; the baseline had none.
+- `free-groq` loses citations (6 dropped, against 0 for `free-gemini`) and has 3 undue refusals; the text of the dropped citations is not kept yet (T-028c).
+- The golden-set item `av-4313-10` still reads wrong in the next run until T-013a corrects it (D-039).
+- Answer correct depends on both judges: one judge down counts the item as wrong (clinic 25/30 against 25/29 among defined results). Only two free answer slots; the margins stay wide (answer correct about ±10–12 points per showcase).
+- At 20 s per item both showcases would use the whole Groq daily quota, so they are evaluated on separate days.
+- `seed` and `eval run` do not stop when a migration is pending (needs a new migration; a later task).
+- Golden sets and judging are done by AI agents, with no human review (D-012).
