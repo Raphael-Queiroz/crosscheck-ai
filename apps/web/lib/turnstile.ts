@@ -93,3 +93,77 @@ export function loadTurnstileScript(): Promise<TurnstileApi> {
 
   return scriptPromise;
 }
+
+export async function runTurnstileChallenge(
+  container: HTMLElement,
+  sitekey: string,
+): Promise<string> {
+  const api = await loadTurnstileScript();
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    let widgetId: string | undefined;
+
+    const cleanup = () => {
+      if (widgetId !== undefined && typeof api.remove === "function") {
+        const id = widgetId;
+        widgetId = undefined;
+        try {
+          api.remove(id);
+        } catch {
+          // Ignore remove failures on unmounted widgets.
+        }
+      }
+      container.replaceChildren();
+    };
+
+    const finish = (token: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(token);
+    };
+
+    const fail = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(message));
+    };
+
+    container.replaceChildren();
+    widgetId = api.render(container, {
+      sitekey,
+      callback: finish,
+      "error-callback": () => fail("Turnstile challenge failed"),
+      "timeout-callback": () => fail("Turnstile challenge timed out"),
+      "expired-callback": () => fail("Turnstile challenge expired"),
+    });
+
+    if (settled) {
+      cleanup();
+    }
+  });
+}
+
+export async function createVisitorToken(turnstileToken: string): Promise<string> {
+  const response = await fetch("/v1/visitors", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ turnstile_token: turnstileToken }),
+  });
+  if (!response.ok) {
+    throw new Error(`Visitor token request failed (${response.status})`);
+  }
+  const payload: unknown = await response.json();
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    typeof (payload as Record<string, unknown>).visitor_token !== "string" ||
+    !(payload as Record<string, unknown>).visitor_token
+  ) {
+    throw new Error("Visitor token response was invalid");
+  }
+  const visitorToken = (payload as { visitor_token: string }).visitor_token;
+  setStoredVisitorToken(visitorToken);
+  return visitorToken;
+}

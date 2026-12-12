@@ -36,6 +36,14 @@ export default defineConfig({
         TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
         // Not the default (500), so the tests prove the limit comes from configuration.
         QUESTION_MAX_CHARS: "120",
+        // T-034: not the defaults (5, 10, 40, 100, 6000, 24), so the /try tests prove the
+        // trial limits come from configuration.
+        SBX_MAX_FILES: "4",
+        SBX_MAX_FILE_MB: "2",
+        SBX_MAX_PAGES_PER_FILE: "30",
+        SBX_MAX_PAGES_TOTAL: "90",
+        SBX_MAX_CHARS_PER_PAGE: "5000",
+        SBX_TTL_HOURS: "12",
       },
     },
   ],
