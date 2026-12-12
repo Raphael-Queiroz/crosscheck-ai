@@ -36,6 +36,7 @@
 | 2026-12-09 | aviation | 4 | `eval/results/2026-12-09-aviation.md`; 10 items without a `judge-groq` verdict | 0.0337 |
 | 2026-12-09 | clinic | 20 (this run only) | `eval/results/2026-12-09-clinic.md`; 4 items with an unavailable judge (3 `judge-gemini` timeouts, 1 `judge-groq` HTTP 400) | 0.0110 |
 | 2026-12-10 | aviation | 20 (command line only) | `eval/results/2026-12-10-aviation.md`; new judge rule (T-028a), threshold 0.60; 50 items, 0 errors, 0 unavailable judges; run 18:00 to 18:20 local; aviation baseline | 0.0151 |
+| 2026-12-12 | clinic | 20 (command line only) | `eval/results/2026-12-12-clinic.md`; new judge rule (T-028a), threshold 0.60; 50 items, 0 errors, 1 unavailable judge (`judge-groq` HTTP 400 on `cl-guia-08`); run 11:47 to 12:06 local, planned for 2026-12-11; commit `7663d89` (`main` after T-034): since the aviation run only `eval.py` function renames (T-027b) and the paid embedding rest in `providers.py` (T-033a, D-037, acts only when that key does not answer), no prompt, threshold or search change; clinic baseline | 0.0143 |
 
 The first aviation attempt aborted at item 1 because migration `0003_search.sql` was missing from the local database. The owner approved applying it; the attempt had no paid spend.
 
