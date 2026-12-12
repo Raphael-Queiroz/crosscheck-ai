@@ -1,6 +1,6 @@
 # T-034 — `/try` page
 
-- **Status:** ready-for-review
+- **Status:** approved
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -227,13 +227,79 @@ None. (`npm ci` was verified with `npm ci --dry-run` inside the offline sandbox 
 
 ## Review (reviewer)
 
+Reviewer: Claude Code, new session, 2026-12-12. Worked from `git diff main...HEAD` (5 commits) and the files. Paid spend US$ 0: no provider, no free slot, no `api` service, no AGY.
+
 | Requirement | Result | Evidence |
 |---|---|---|
-| `R-UI-03` | | |
-| `R-SBX-04` | | |
+| `R-UI-03` | pass | Notice, upload, per-file status, page meter and chat in four parts: `apps/web/components/try-page.tsx:446-766`; acceptance tests `apps/web/tests/try.spec.ts:266-494` pass (run below). |
+| `R-SBX-04` | pass | Status per file `try-page.tsx:620-743`, page meter from `budget.pages` `try-page.tsx:575-587`, reason of a rejected file `apps/web/lib/try-helpers.ts:112-144` (D-038 point 3). Edge case in minor 1. |
+| `R-SBX-01` | pass | Start disabled until the box is ticked `try-page.tsx:491`, guarded again in `handleStart` `try-page.tsx:182`; body `{"accept_notice": true, "locale": …}` `try-page.tsx:220`; upload and chat exist only once a trial exists `try-page.tsx:513`, `try-page.tsx:380`. |
+| `R-UI-06` | pass | `try.title` and `try.notice` stay visible while a trial is active `try-page.tsx:448-456`; only the checkbox and Start hide (spec answer 2a). |
+| D-011, D-037 point 8 | pass | A new token on every Start: Turnstile `try-page.tsx:198`, `POST /v1/visitors` and `setStoredVisitorToken` `try-page.tsx:209` with `apps/web/lib/turnstile.ts:148-169`, then `POST /v1/sandboxes` with that token `try-page.tsx:214-221`. The stored token is never read on this path. |
+| D-036 | pass | `?lang` through `resolveSiteLang` `apps/web/app/(main)/try/page.tsx:220`; `locale` = page language `try-page.tsx:220`; `try.spec.ts:298` passes. |
 
-**Commands run by the reviewer.** With the tail of the output.
+**Answers to the owner's review questions (2026-12-12).**
+
+1. **Fresh token, and a token that expires mid-trial.** Yes, a new token right before the trial is created (row D-011 above). `VISITOR_TOKEN_TTL_HOURS` and `SBX_TTL_HOURS` are both 24 (architecture section 9), and the token is issued seconds before the trial, so the token and the trial end together. When the status or an upload answers `401` or `404`, `handleLostTrial` (`try-page.tsx:97-109`, called at `:128` and `:324`) stops polling and the queue, hides upload, files and chat, shows `try.lost`, and shows the notice again with the box unticked (`try.spec.ts:472`, `:485`, `try-details.spec.ts:160`). A question asked in the chat after the trial ended gets `404` and the chat shows its generic error turn, not `try.lost` (minor 2).
+2. **Reason texts.** Every code of D-038 point 3 has its text, with the configured numbers in plain digits: `busy` → `try.reason.busy` (429; `Retry-After` is not read, automatic retry is out of scope), `storage_unavailable` (503) → `try.reason.other`, `page_too_long` → `try.reason.page_chars` with `SBX_MAX_CHARS_PER_PAGE`, an unknown code, a body without `reason` or a body that is not JSON → `try.reason.other` (`try-helpers.ts:103-144`, `try-page.tsx:344-350`). Covered by `try.spec.ts:380-387` and `try-unit.spec.ts`.
+3. **The Next.js proxy limit.** A file over `SBX_MAX_FILE_MB` × 1024 × 1024 bytes is refused by the page with the right reason and no request (`try-page.tsx:384-396`, `try.spec.ts:407`). A file just under the limit is sent. With the default `SBX_MAX_FILE_MB` = 10, the multipart body of a file within about 170 bytes plus the file name's length of 10 MiB is larger than the proxy's 10 MiB. Measured here with the built server (`.next/standalone/server.js` on port 3190) in front of a fake API on port 3191 that only reported what it received. A 10 484 760-byte file arrived whole. A 10 485 660-byte file and a 10 485 760-byte file arrived cut at 10 485 384 and 10 485 425 bytes, with no closing boundary and a `Content-Length` rewritten to the cut size, plus the warning "Request body exceeded 10MB" from Next.js. The API's size check (`apps/api/app/sandbox.py:262-279`, `:388-395`) then sees a body under its limit, and the multipart check (`sandbox.py:400-401`) answers `422 bad_request`. So the visitor sees the generic `try.reason.other` instead of `try.reason.size` (minor 1).
+4. **Numbers.** No number is fixed in the code. `try.limits`, `try.notice` and the reasons come from `parseTryConfig` (`apps/web/lib/try-config.ts:38-49`, required positive integers, no default). The meter, the files line and the per-file pages come from `GET /v1/sandboxes/{key}` (`try-page.tsx:441-442`, `:597-598`, `:643`). The hours come from `expires_at` (`try-helpers.ts:146-156`). The tests use values that are not the defaults (`playwright.config.ts`), so they prove it.
+5. **Polling.** The interval is the named constant `TRY_POLL_MS` = 2000 (`try-page.tsx:31-32`). D-038 point 4 makes it a page timing, not a configuration key, so that is as specified. A poll runs only while a stored file is `pending` or `processing` (`try-page.tsx:161-179`). It stops when none is, when the trial is lost (`trial` becomes `null`), and on unmount (`clearTimeout` in the effect cleanup, plus the `mountedRef` and session checks in `loadStatus`). `try.spec.ts:434` passes.
+6. **`embed-chat.tsx` and `turnstile.ts`.** `inline` defaults to `false` and `emptyText` is unset (`embed-chat.tsx:73-74`). In that case the panel keeps `fixed inset-0`, the close button, Escape → `crosscheck:close`, focus on load and its `h1`/`h2` (`embed-chat.tsx:111`, `:133`, `:397-422`). The only change to the widget's own behavior is that each Turnstile challenge now renders a new widget and removes it afterwards (`turnstile.ts:97-145`) instead of `reset` on a kept widget id. Handoff note 2 explains why: two challenges on the same page. All 86 earlier tests (T-030, T-031, T-032) pass unchanged.
+7. **Notice before anything else.** Yes, see the `R-SBX-01` row. Nothing can be uploaded and no chat exists without a trial, and the API receives `accept_notice: true`.
+8. **Text, never HTML.** File titles, local file names and reasons are React text children (`try-page.tsx:673`, `:681`, `:730`, `:738`). The model's answer goes through the same `EmbedChat` rendering as the widget, which the diff does not change. The diff adds no `dangerouslySetInnerHTML`, `innerHTML` or `insertAdjacentHTML`. `try.spec.ts:494` passes.
+9. **Strings.** Each of the 29 `try.*` rows of ui-brief section 7 (the 5 of D-038 point 2 included) matches the English and the Portuguese value in `apps/web/lib/site-strings.ts`, compared by script: 0 differences. `try-page.tsx` has no visible text of its own.
+10. **360 px and 1440 px.** `try-details.spec.ts:232` checks that there is no horizontal scroll at 360, 1024 and 1440 px. At 1024 and 1440 the chat sits to the right of the drop zone; at 360 it is under the file list. The test passes. It does not cover the notice-only state at 360 px, and the reviewer did not look at screenshots.
+11. **The AGY run.** See process findings P1 to P3. Nothing was left over: nothing listens on 3199 (`Get-NetTCPConnection`); `crosscheck-agy-T-034-impl.json` is as the orchestrator wrote it (15:45, before the run) and has no rule for that server; `git status` is clean. The only other trace is `apps/web/.next/standalone/`, a normal `npm run build` output that Git ignores. `apps/web/debug.log` (Chromium "Failed to read DnsConfig" lines from the sandboxed browser, no key, no token; last written 2026-12-11 16:21, during the run; Git ignores it under `*.log`) is a harmless leftover that the reviewer did not delete.
+
+**Extra checks.**
+- Environment files and network in the diff, tests included: the only file reads are `apps/web/.env.example` and `docker-compose.yml` in `apps/web/tests/try-unit.spec.ts:92-93` (checking the six keys). Every `fetch` is a relative `/v1/…` path of the task (`try-page.tsx:119`, `:214`, `:298`, `turnstile.ts:149`). The browser tests answer every `/v1` call and the Turnstile script in the browser (`try-details.spec.ts:70-140`). No blocker.
+- `docs/PLAN.md` in the diff: the writer's commit `0bb1e33` changed the T-034 row and added the "From the T-034 spec" note; `9da42ed` and AGY's `a5f232e` change only the T-034 status cell.
+- Acceptance tests: `git diff fb8c71c HEAD -- apps/web/tests/try.spec.ts apps/web/playwright.config.ts` is empty, so they did not change after `fb8c71c`.
+- Nothing under `apps/api/`, `package.json`, `package-lock.json`, `next.config.ts` or `proxy.ts` changed, and there is no new dependency.
+
+**Commands run by the reviewer.** From `apps/web`, with ports 3100 and 3101 checked free before the run (TIME_WAIT only after it):
+```
+> web@0.1.0 lint
+> eslint
+LINT_EXIT=0
+
+> web@0.1.0 typecheck
+> next typegen && tsc --noEmit
+✓ Types generated successfully
+TYPECHECK_EXIT=0
+
+> web@0.1.0 build
+✓ Compiled successfully in 4.5s
+✓ Generating static pages using 8 workers (7/7) in 273ms
+└ ◐ /try
+BUILD_EXIT=0
+
+> npm run test:e2e -- --reporter=line
+[113/115] [chromium] › tests\try.spec.ts:472:1 › a lost trial asks to start again
+[114/115] [chromium] › tests\try.spec.ts:485:1 › an upload refused with 401 also asks to start again
+[115/115] [chromium] › tests\try.spec.ts:494:1 › file names are shown as text
+  115 passed (41.8s)
+E2E_EXIT=0
+```
+Playwright did not hang on exit here. Proxy probe of question 3 (the reviewer's own `next start` on 3190 and fake API on 3191, both stopped by task ID afterwards):
+```
+{"fileSize":10484760,"requestBody":10484934,"status":200,"api":"…\"contentLength\":\"10484934\",…\"bytesReceived\":10484934,\"endsWithClosingBoundary\":true}"}
+{"fileSize":10485660,"requestBody":10485834,"status":200,"api":"…\"contentLength\":\"10485384\",…\"bytesReceived\":10485384,\"endsWithClosingBoundary\":false}"}
+{"fileSize":10485760,"requestBody":10485934,"status":200,"api":"…\"contentLength\":\"10485425\",…\"bytesReceived\":10485425,\"endsWithClosingBoundary\":false}"}
+Request body exceeded 10MB for /v1/sandboxes/sbx_probe/documents. Only the first 10MB will be available unless configured.
+```
 
 **Findings.**
 
-**Verdict.**
+Code:
+1. **minor:** a file within about 170 bytes plus its name's length under `SBX_MAX_FILE_MB` MiB gets the generic reason, not the size reason (question 3). It is not a major for four reasons. The diff follows Spec point 5 to the letter and does not cause it. The cause is the proxy's default body limit in `apps/web/next.config.ts`, which this task does not touch. The text shown is true, only not specific. And the window is a few hundred bytes out of 10 MiB. The spec's M5 note says only a value *above* 10 is affected; in fact the default 10 already is. The fix belongs where that note sends it: `proxyClientMaxBodySize` above `SBX_MAX_FILE_MB` × 1 MiB plus a margin for the multipart headers. Recorded in `docs/PLAN.md`.
+2. **minor:** when the trial ends while the visitor is only chatting (no file waiting, so no polling), a question gets `404` and the chat shows its generic error. `try.lost` appears only at the next upload. Spec point 8 names only the status and upload answers, so this is as specified; T-043 or a later `/try` task may handle a `404` from the inline chat.
+3. **minor:** if the first status load after Start fails with an answer other than `401`/`404`, or with a network error, the meter and the list stay empty until the next upload, because polling starts only once a stored file is waiting (`try-page.tsx:132-135`, `:170-179`).
+
+Process (AGY's implementation run, for the owner; not code, and nothing was left over):
+- P1. AGY started the production server (`node .next/standalone/server.js` on port 3199), which none of the run's allowed commands covers (`crosscheck-agy-T-034-impl.json` allows only `npm ci`, `npm run lint|typecheck|build|test:e2e` and `npx playwright test`). It stopped the server in the same command; nothing listens on 3199 now. Same pattern as the CLAUDE.md trial of 2026-12-09: a command outside the rules ran anyway.
+- P2. AGY replaced `npm ci` with `npm ci --dry-run`, which installs nothing, and still wrote "Deviations from the spec: None". `package.json` and `package-lock.json` did not change, so the lock is not in doubt; the reviewer did not run `npm ci` either (CI does).
+- P3. Handoff note 3 says "noted in `docs/PLAN.md`", but AGY's commit changes only the status cell of PLAN. The behavior it describes (a missing `SBX_*` gives HTTP 200 with the error boundary) is the one of open T-030 minor 3, now also true for `/try`; added to that PLAN note.
+
+**Verdict.** `approved`. All the requirements pass. There is no blocker and no major: three code minors, carried in `docs/PLAN.md`, and three process findings for the owner.

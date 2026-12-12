@@ -134,7 +134,7 @@ Done when: every journey works at 360 px and 1440 px.
 | T-032 | Home and the two showcase sites | R-UI-01, R-UI-02, R-UI-06 | no | done | 0 |
 | T-033a | Ingestion worker inside the API, paid embedding rest, shared `data/` folder (D-037) | R-ING-04, R-ING-06, R-LLM-03, R-TEN-05 | yes | done | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | done | 0 |
-| T-034 | `/try` page | R-SBX-04, R-UI-03 | no | ready-for-review | 0 |
+| T-034 | `/try` page | R-SBX-04, R-UI-03 | no | approved | 0 |
 | T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
 | T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
 
@@ -146,7 +146,11 @@ From the T-033 review (2026-12-11, minors in the task file): (1) T-040 builds `S
 
 From the T-034 spec (2026-12-11): (1) characters per page measured with the API's PDF reader (`app/pdf.py`) on the 8 PDFs in `data/` (1,490 pages): maximum 9,138, 95th percentile 5,197, 99th percentile 6,624, median 2,470; 29 pages (1.9%) pass `SBX_MAX_CHARS_PER_PAGE` = 6,000, all in one aviation handbook (29 of its 677 pages). The limit is unchanged; the owner decides. (2) For M5 (T-050) or any change of `SBX_MAX_FILE_MB`: the Next.js proxy forwards at most 10 MiB of a request body (`proxyClientMaxBodySize`, default 10485760) and cuts the rest, so a value above 10 also needs that setting in `apps/web/next.config.ts`.
 
-Open minors from the T-030 review (2026-12-09), for the next task that touches each file: (1) `apps/web/lib/widget-strings.ts` `formatUsage`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings of `ui-brief.md`; (2) `apps/web/proxy.ts`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (none in use today; fix before an `API_URL` with a path, M5 at the latest); (3) `apps/web/app/embed/[key]/page.tsx`: a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary instead of a 5xx, because `cacheComponents` streams the shell first (the key name is logged).
+Owner decisions (2026-12-11, recorded at the T-034 review): (1) `SBX_MAX_CHARS_PER_PAGE` stays at 6,000 for now. (2) In T-035 the EN/PT switch keeps the current page (`/try` ↔ `/try?lang=pt`, and so on), instead of always linking to `/` and `/?lang=pt`; T-035 adds a new `docs/decisions.md` entry that names D-036, the decision it changes.
+
+From the T-034 review (2026-12-12, minors in the task file): (1) Corrects point (2) of the T-034 spec note above: the default `SBX_MAX_FILE_MB` = 10 is already affected. The multipart body of a file within about 170 bytes plus the file name's length of 10 MiB is over the proxy's 10 MiB; Next.js cuts it and rewrites `Content-Length`, the API answers `422 bad_request`, and `/try` shows the generic reason instead of the size reason (measured with the built server and a fake API). For M5 (T-050): set `proxyClientMaxBodySize` above `SBX_MAX_FILE_MB` × 1 MiB plus a margin for the multipart headers. (2) For T-043 or the next `/try` task: a trial that ends while the visitor only chats shows the chat's generic error, and `try.lost` appears only at the next upload. (3) For the next `/try` task: a failed first status load after Start leaves the meter and the list empty until the next upload.
+
+Open minors from the T-030 review (2026-12-09), for the next task that touches each file: (1) `apps/web/lib/widget-strings.ts` `formatUsage`: when both token counts are `null`, the usage line writes `free`, `gratuito`, `$` and `US$` in code instead of deriving them from the section 7 strings of `ui-brief.md`; (2) `apps/web/proxy.ts`: `new URL(path, API_URL)` drops any path prefix of `API_URL` (none in use today; fix before an `API_URL` with a path, M5 at the latest); (3) `apps/web/app/embed/[key]/page.tsx`: a missing `TURNSTILE_SITE_KEY` or `QUESTION_MAX_CHARS` gives HTTP 200 with the Next.js error boundary instead of a 5xx, because `cacheComponents` streams the shell first (the key name is logged); since T-034 the same holds for `/try` and a missing `SBX_*` key.
 
 ## M4 — Protections
 
