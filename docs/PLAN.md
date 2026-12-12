@@ -136,7 +136,7 @@ Done when: every journey works at 360 px and 1440 px.
 | T-033a | Ingestion worker inside the API, paid embedding rest, shared `data/` folder (D-037) | R-ING-04, R-ING-06, R-LLM-03, R-TEN-05 | yes | done | 0 |
 | T-033 | Free trial API: create, upload validation | R-SBX-01..03, R-SBX-06 | yes | done | 0 |
 | T-034 | `/try` page | R-SBX-04, R-UI-03 | no | done | 0 |
-| T-035a | `GET /v1/quality`: latest complete evaluation per showcase (D-040) | R-UI-05, R-EVL-05..07 | no | ready-for-review | 0 |
+| T-035a | `GET /v1/quality`: latest complete evaluation per showcase (D-040) | R-UI-05, R-EVL-05..07 | no | done | 0 |
 | T-035 | `/install` and `/quality` pages | R-UI-04, R-UI-05 | no | todo | 0 |
 | T-036 | Second-origin browser test and external demo page | R-WID-03, R-UI-07 | no | todo | 0 |
 
@@ -173,6 +173,8 @@ Done when: each limit has a test that tries to exceed it, and the provider switc
 Added at the T-029 close (owner, 2026-12-12, D-039): T-025a runs before M5. T-028c and T-013a run before the next evaluation, whichever comes first (a rerun or T-053). T-025a builds a new configuration key and adds it to architecture section 9.
 
 Note from T-031 (owner, 2026-12-10): `GET /v1/assistants/{key}/allowed-origins` has no visitor token and needs a per-IP limit; the web server's call to it from `/embed/<key>` (`apps/web/proxy.ts`) has no timeout and no cache.
+
+Note from the T-035a review (2026-12-12): `GET /v1/quality` has no visitor token and needs a per-IP limit too. On each request it lists `EVAL_RESULTS_DIR` and parses every candidate file in full, with no size cap per file and no cache (D-040): about 900 KB and 23 ms per request today, growing with each `eval run`. With the per-IP limit, decide whether to cap the file size or cache by file modification time.
 
 ## M5 — Live
 

@@ -1,6 +1,6 @@
 # T-035a — `GET /v1/quality`: latest complete evaluation per showcase
 
-- **Status:** ready-for-review
+- **Status:** done
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -179,3 +179,37 @@ None.
 - Changes remain unstaged on `feat/T-035a-quality-route` for the orchestrator.
 
 ## Review (reviewer)
+
+Reviewed on 2026-12-12 from `git diff main...HEAD` (commits `e3d0d8b`..`c256fb3`), not from the Handoff text. **Verdict: approved.** No blocker, no major.
+
+**Requirements.**
+- `R-UI-05` — pass. Each result carries `date`, `answer_models`, `embedding_model`, `items` and each metric's `n` (`app/quality.py:150-160`, `app/main.py:145-155`).
+- `R-EVL-05` — pass. `summary.disagreements` is validated as an integer ≥ 0 and served in its own field (`app/quality.py:143-145`).
+- `R-EVL-06` — pass. Each of the five metrics has `count`, `n`, `rate`, `low`, `high`; cross-language has `count` and `n` only (`app/quality.py:46-76`, `app/main.py:132-142`).
+- `R-EVL-07` — pass. `date`, answer models, embedding model, `golden_version` and `QUALITY_STATEMENT`, which equals the English `quality.statement` of ui-brief section 7 word for word (`app/quality.py:19-21`).
+
+**D-040.**
+- (1) pass. `Settings.eval_results_dir` defaults to `/eval-results` and refuses blank and `.` (`app/config.py:67-77`); `.env.example`, architecture section 9 and the compose `api` service (`EVAL_RESULTS_DIR`, `./eval/results:/eval-results:ro`) are updated; `docker-compose.prod.yml` is untouched.
+- (2) pass. `-partial.json` and `-accents.json` are skipped before any read; the name must match `meta.date` and `meta.tenant`; only `complete: true` and `limit: null` qualify; the latest `meta.date` wins (`app/quality.py:163-199`).
+- (3) pass. The response is copied from the file as stored, only the page fields; no item, question, answer, quote or judge reason (`test_response_holds_only_the_page_fields`).
+- (4) pass. No visitor token; missing folder or no qualifying file gives `200` with `[]`; a bad file is skipped with one warning naming the file and the exception type only, and the older file is used.
+- (5) pass. The route takes only `SettingsDep` (`app/main.py:768-774`); query parameters change nothing (`test_the_request_cannot_choose_the_folder`).
+
+**Commands run by the reviewer** (from `apps/api`):
+```
+uv run --env-file ../../.env.test pytest tests/test_quality_unit.py tests/test_quality_extra_unit.py tests/test_worker_config.py tests/test_env_example.py -q
+87 passed, 1 warning in 4.37s
+uv run ruff check .            -> All checks passed!
+uv run ruff format --check .   -> 100 files already formatted
+```
+Full suite not rerun; the Handoff shows `1409 passed, 3 skipped` (the 3 skipped are the opt-in live tests). CI is the independent check.
+
+**Real results folder.** `load_latest_results(Path("../../eval/results"))` returns `aviation` 2026-12-10 and `clinic` 2026-12-12 with no warning (the two `2026-12-09-*.json` files have no `complete` key and are skipped silently). Every count, `n`, rate, Wilson bound, cross-language count, disagreement count, model, golden-set version and item count equals the tables of `2026-12-10-aviation.md` and `2026-12-12-clinic.md` (aviation: 15/15, 1/30, 28/29, 29/29, 28/30, 1 disagreement; clinic: 15/15, 2/30, 28/28, 28/28, 25/30, 2 disagreements). No provider call.
+
+**T-033a test change** (`tests/test_worker_config.py:100-101`). Still guards the write access to `./data`: the exact entry `./data:/data` must be present, and any `./data:/data:<mode>` form (`:ro` included) fails. A second, read-only mount on `/data` would be a duplicate mount point, which Docker refuses. The read-only results mount is now allowed, as the spec check answer intended.
+
+**What the diff must not contain.** No reading of environment files and no network connection in code or tests: the tests use `TestClient` without lifespan, temporary folders, and a dummy `database_url` that is never opened; `monkeypatch.setenv` only sets `EVAL_RESULTS_DIR`. No secret, no new dependency (no lock or manifest change), no change outside the task. No hard-coded limit added.
+
+**Findings.**
+- `minor` — The route lists and parses every candidate file on each request, with no size cap per file, on a public route with no per-IP limit. Today that is about 900 KB of JSON (the two baselines plus the two `2026-12-09` files, which are parsed in full before being skipped) and about 23 ms per request in a worker thread, growing with every new `eval run`. Not a blocker: the folder is filled only by the operator and mounted read-only, so a visitor cannot choose a file or its size, and the spec asks for no cache and puts the per-IP limit in M4 (D-040). Recorded as a note under M4 in `docs/PLAN.md`.
+- `minor` — The Handoff says the changes were left unstaged; the orchestrator committed them in `c256fb3`. No action.
