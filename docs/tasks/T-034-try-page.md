@@ -1,6 +1,6 @@
 # T-034 — `/try` page
 
-- **Status:** approved
+- **Status:** done
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
