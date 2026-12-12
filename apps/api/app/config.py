@@ -64,6 +64,17 @@ class Settings(IndexingSettings):
         default=20, gt=0, le=threading.TIMEOUT_MAX, allow_inf_nan=False
     )
     global_upload_chars_per_day: int = Field(default=5_000_000, gt=0, le=POSTGRES_INT_MAX)
+    eval_results_dir: Path = Path("/eval-results")
+
+    @field_validator("eval_results_dir", mode="before")
+    @classmethod
+    def eval_results_dir_not_blank(cls, value: object) -> object:
+        # A blank value or "." would silently mean the working directory (D-040).
+        if isinstance(value, str | Path):
+            stripped = str(value).strip()
+            if stripped in ("", ".") or Path(stripped) == Path("."):
+                raise ValueError("must not be blank")
+        return value
 
     @field_validator("retrieval_min_similarity", mode="before")
     @classmethod

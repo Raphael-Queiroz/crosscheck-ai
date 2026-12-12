@@ -37,6 +37,7 @@ services:
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:?set TURNSTILE_SECRET in .env}
       VISITOR_TOKEN_TTL_HOURS: ${VISITOR_TOKEN_TTL_HOURS:?set VISITOR_TOKEN_TTL_HOURS in .env}
       DATA_DIR: /data
+      EVAL_RESULTS_DIR: /eval-results
       LLM_SLOTS: ${LLM_SLOTS:?set LLM_SLOTS in .env}
       LLM_PIN_SLOT: ${LLM_PIN_SLOT:-}
       LLM_SLOT_COOLDOWN_SECONDS: ${LLM_SLOT_COOLDOWN_SECONDS:?set LLM_SLOT_COOLDOWN_SECONDS in .env}
@@ -81,6 +82,8 @@ services:
       # Repository data folder mounted read-write so host seed and the API share tenant files (D-037).
       # On a Linux host ./data must be writable by uid 10001 (the api container user); production is decided in M5 (T-050).
       - ./data:/data
+      # Committed evaluation results mounted read-only for GET /v1/quality (D-040); production is decided in M5 (T-050).
+      - ./eval/results:/eval-results:ro
 
   web:
     build: ./apps/web

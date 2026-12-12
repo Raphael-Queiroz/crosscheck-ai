@@ -1,6 +1,6 @@
 # T-035a — `GET /v1/quality`: latest complete evaluation per showcase
 
-- **Status:** in-progress (implementation)
+- **Status:** ready-for-review
 - **Milestone:** M3
 - **Critical:** no
 - **Implementer:** AGY
@@ -118,5 +118,64 @@ One contradiction with an existing acceptance test and one confirmation before c
 **Answers (writer, 2026-12-12).** (1) Done: the T-033a test now checks only the `./data:/data` mount (see Acceptance tests). (2) A missing `meta.complete` is valid and means not complete: the file is skipped without a log line (see What to build, point 3, and the new case in `test_latest_complete_result_per_showcase_tenant`). Spec check closed.
 
 ## Handoff (implementer)
+
+**What changed.**
+- `apps/api/app/config.py`:
+  - Added `Settings.eval_results_dir: Path = Path("/eval-results")` with `eval_results_dir_not_blank` refusing blank values and current-directory forms (`""`, whitespace, `"."`, `"./"`, `Path("")`, `Path(".")`), matching `data_dir` (D-040 point 1).
+- `.env.example`:
+  - Added `EVAL_RESULTS_DIR=/eval-results` with a one-line comment under the Evaluation section.
+- `docker-compose.yml`:
+  - Added `EVAL_RESULTS_DIR: /eval-results` to `services.api.environment` and `./eval/results:/eval-results:ro` to `services.api.volumes` with a one-line comment noting that production is decided in M5 (T-050).
+- `apps/api/app/quality.py` (new):
+  - Added `QUALITY_STATEMENT` (exact English `quality.statement` string from `docs/spec/ui-brief.md` section 7, `R-EVL-07`) and `load_latest_results(results_dir: Path)`.
+  - Lists direct children of `results_dir` (missing or unreadable directory logs one `WARNING` and returns `[]`), ignores non-regular files, `-partial.json`, `-accents.json`, and names not matching `<YYYY-MM-DD>-<rest>.json` (ASCII digits) without a log line.
+  - Parses each candidate as strict UTF-8 JSON (rejecting `NaN`/`Infinity`/`-Infinity`), validates `meta` (`tenant` via `is_valid_slug`, real ISO `YYYY-MM-DD` `date` matching filename, `answer_models`, `embedding_model`, `golden_version`, non-negative int `items`, optional bool `complete` defaulting to `False` when absent, `limit` as `None` or int) and `summary` (exact `METRIC_NAMES` in `metrics` and `cross_language`, `0 <= count <= n` ints, `null` rate/low/high when `n == 0` and finite numbers in `[0, 1]` otherwise, non-negative int `disagreements`; rejecting booleans everywhere an int or number is required).
+  - Skips unreadable or invalid candidates with one `WARNING` naming only the file name and exception type (never file content), skips valid non-qualifying runs (`not complete` or `limit is not None`) without a log line, picks the latest `meta.date` per tenant, copies stored values unchanged with only the response fields, and returns results sorted ascending by `tenant`.
+- `apps/api/app/main.py`:
+  - Added Pydantic response models (`QualityMetricResponse`, `QualityCrossLanguageMetricResponse`, `QualityResultResponse`, `QualityResponse`) and `GET /v1/quality` depending only on `SettingsDep` (no visitor token, no path/query/header/body input, no cache, no database or provider access).
+- `apps/api/tests/test_quality_extra_unit.py` (new; 53 unit tests, no database):
+  - Covers `eval_results_dir` validation and env override, `.env.example` and compose comment, reading the real committed `eval/results/` directory with zero warnings, missing/non-directory/empty folders, silent ignoring of corrupt `-partial.json`/`-accents.json`/non-matching names/matching subdirectories, unreadable candidate warning hygiene (`PermissionError` without leaking error text), uncached per-request reads, valid edge cases (`n=0`, `items=0`, empty `answer_models`, leap day, hyphenated slug, integer rates, extra keys stripped, multi-tenant sorting, omitting tenants with only non-qualifying runs), and 37 additional validation failure branches (`NaN`/`Infinity`, missing/extra metrics, negative/float/bool values, invalid slug, incomplete-yet-invalid files).
+
+**Verification output.**
+- `Set-Location apps/api; uv run ruff check .` (exit 0):
+  ```
+  All checks passed!
+  ```
+- `Set-Location apps/api; uv run ruff format --check .` (exit 0):
+  ```
+  100 files already formatted
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_quality_unit.py tests/test_env_example.py` (exit 0):
+  ```
+  tests\test_quality_unit.py ...................                           [ 95%]
+  tests\test_env_example.py .                                              [100%]
+  ======================== 20 passed, 1 warning in 1.69s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest tests/test_quality_unit.py tests/test_quality_extra_unit.py tests/test_env_example.py` (exit 0):
+  ```
+  tests\test_quality_unit.py ...................                           [ 26%]
+  tests\test_quality_extra_unit.py ....................................... [ 79%]
+  ..............                                                           [ 98%]
+  tests\test_env_example.py .                                              [100%]
+  ======================== 73 passed, 1 warning in 2.80s ========================
+  ```
+- `Set-Location apps/api; uv run --env-file ../../.env.test pytest` (exit 0):
+  ```
+  tests\test_quality_extra_unit.py ....................................... [ 61%]
+  ..............                                                           [ 62%]
+  tests\test_quality_unit.py ...................                           [ 63%]
+  ...
+  tests\test_worker_config.py ..............                               [ 99%]
+  tests\test_worker_config_extra_unit.py ...........                       [100%]
+  =========== 1409 passed, 3 skipped, 1 warning in 143.01s (0:02:23) ============
+  ```
+
+**Deviations from the spec.**
+None.
+
+**Notes.**
+- Acceptance tests (`tests/test_quality_unit.py`, `tests/test_worker_config.py`, `tests/test_env_example.py`), `app/eval.py`, `app/accent_check.py`, `eval/results/`, `docker-compose.prod.yml`, `docs/spec/*`, `docs/decisions.md`, and `docs/PLAN.md` are untouched.
+- Neither the `api` compose service nor `docker compose config` was run; no provider call, evaluation, seed, or new database test was added (the 3 skipped tests in the full run are the opt-in live tests in `tests/test_answer_live.py`, US$ 0 spend).
+- Changes remain unstaged on `feat/T-035a-quality-route` for the orchestrator.
 
 ## Review (reviewer)
